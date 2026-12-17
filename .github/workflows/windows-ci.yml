@@ -1,0 +1,53 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    name: Test and build Windows EXE
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+          architecture: x64
+
+      - name: Run unit and regression tests
+        run: python -B -m unittest discover -s tests -v
+
+      - name: Install packaging tool
+        run: python -m pip install PyInstaller==6.22.3
+
+      - name: Build portable EXE
+        shell: powershell
+        run: .\build.ps1
+
+      - name: Verify EXE metadata
+        shell: pwsh
+        run: |
+          $version = (Get-Content -LiteralPath VERSION -Raw).Trim()
+          $exe = Get-Item -LiteralPath dist/DiabloSkillController.exe
+          $actual = $exe.VersionInfo
+          if ($exe.Length -le 0 -or $actual.ProductVersion -ne $version) {
+            throw "Expected EXE product version $version, found $($actual.ProductVersion)."
+          }
+          $exe | Get-FileHash -Algorithm SHA256
