@@ -95,4 +95,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "The updater rejected the built EXE."
           }
-          $hash
+          $digest = $hash.Hash.ToLowerInvariant()
+          "$digest  AutoSkill.exe" | Set-Content -LiteralPath dist/AutoSkill.exe.sha256 -Encoding ascii
+          Write-Output "AutoSkill.exe SHA-256: $digest"
+
+      - name: Retain verified release candidate
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: AutoSkill-windows-x64-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            dist/AutoSkill.exe
+            dist/AutoSkill.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

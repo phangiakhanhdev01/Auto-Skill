@@ -16,6 +16,8 @@ python auto_skill.py
 
 ## Build bản portable
 
+Nếu đang dùng bản preview, xem [cách chuyển sang stable mà không ghi đè hồ sơ](docs/PHAT-HANH.md#chuyển-từ-preview-sang-stable).
+
 Cần Windows, Python và PyInstaller. Nếu chưa cài PyInstaller, chạy `python -m pip install pyinstaller`. Nếu PowerShell chặn script, chỉ cho phép trong phiên hiện tại rồi build:
 
 ```powershell
