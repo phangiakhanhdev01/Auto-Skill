@@ -730,7 +730,7 @@ class RoundedButton(tk.Canvas):
 class SkillController:
     def __init__(self, root):
         self.root = root
-        self.root.title(f"Skill Controller v{APP_VERSION}")
+        self.root.title(f"Auto Skill v{APP_VERSION}")
         self.root.geometry("520x660")
         self.root.minsize(480, 660)
         self.root.configure(bg="#171b1d")
@@ -1470,7 +1470,7 @@ class SkillController:
         title_row.pack(fill="x", pady=(1, 0))
         tk.Label(
             title_row,
-            text="Skill Controller",
+            text="Auto Skill",
             bg="#202729",
             fg="#f2f0e8",
             font=("Segoe UI", 18, "bold"),

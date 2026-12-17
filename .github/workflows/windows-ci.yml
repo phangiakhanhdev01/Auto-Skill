@@ -45,9 +45,12 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content -LiteralPath VERSION -Raw).Trim()
-          $exe = Get-Item -LiteralPath dist/SkillController.exe
+          $exe = Get-Item -LiteralPath dist/AutoSkill.exe
           $actual = $exe.VersionInfo
           if ($exe.Length -le 0 -or $actual.ProductVersion -ne $version) {
             throw "Expected EXE product version $version, found $($actual.ProductVersion)."
+          }
+          if ($actual.ProductName -ne "Auto Skill") {
+            throw "Expected EXE product name Auto Skill, found $($actual.ProductName)."
           }
           $exe | Get-FileHash -Algorithm SHA256

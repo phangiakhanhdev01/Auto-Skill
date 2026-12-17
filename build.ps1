@@ -47,12 +47,12 @@ VSVersionInfo(
     kids=[
         StringFileInfo(
             [StringTable('040904B0', [
-                StringStruct('CompanyName', 'Skill Controller'),
-                StringStruct('FileDescription', 'Skill Controller'),
+                StringStruct('CompanyName', 'Auto Skill'),
+                StringStruct('FileDescription', 'Auto Skill'),
                 StringStruct('FileVersion', '$version'),
-                StringStruct('InternalName', 'SkillController'),
-                StringStruct('OriginalFilename', 'SkillController.exe'),
-                StringStruct('ProductName', 'Skill Controller'),
+                StringStruct('InternalName', 'AutoSkill'),
+                StringStruct('OriginalFilename', 'AutoSkill.exe'),
+                StringStruct('ProductName', 'Auto Skill'),
                 StringStruct('ProductVersion', '$version')
             ])]
         ),
@@ -152,7 +152,7 @@ try {
         --noconfirm `
         --onefile `
         --windowed `
-        --name "SkillController" `
+        --name "AutoSkill" `
         --icon $iconPath `
         --add-data "$logoPng;assets" `
         --add-data "$versionPath;." `
@@ -169,4 +169,4 @@ finally {
     Pop-Location
 }
 
-Write-Host "Portable app created: $(Join-Path $distDir 'SkillController.exe')"
+Write-Host "Portable app created: $(Join-Path $distDir 'AutoSkill.exe')"

@@ -1,6 +1,6 @@
-# Quy trình phát triển Skill Controller bằng nhiều subagent
+# Quy trình phát triển Auto Skill bằng nhiều subagent
 
-Dùng quy trình này khi sửa lỗi hoặc thêm tính năng. Đây là cách chia việc, không phải tính năng chạy trong Skill Controller.
+Dùng quy trình này khi sửa lỗi hoặc thêm tính năng. Đây là cách chia việc, không phải tính năng chạy trong Auto Skill.
 
 ## Vai trò
 

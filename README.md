@@ -1,4 +1,4 @@
-# Skill Controller
+# Auto Skill
 
 Tiện ích Windows gửi độc lập các phím kỹ năng đã chọn khi cửa sổ Diablo III đang ở phía trước.
 
@@ -23,7 +23,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\build.ps1
 ```
 
-File chạy độc lập được tạo tại `dist\SkillController.exe`; có thể chép file này sang thư mục khác. Cấu hình cá nhân vẫn lưu trong `%APPDATA%\DiabloSkillController`. Logo nguồn nằm ở `assets\diablo_skill_controller.svg`.
+File chạy độc lập được tạo tại `dist\AutoSkill.exe`; có thể chép file này sang thư mục khác. Cấu hình cá nhân vẫn lưu trong `%APPDATA%\DiabloSkillController`. Logo nguồn nằm ở `assets\diablo_skill_controller.svg`.
 
 ## Sử dụng
 
