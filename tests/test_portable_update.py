@@ -95,7 +95,8 @@ class UpdateInstallTests(unittest.TestCase):
     def enter_directory(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        return Path(temp.name)
+        # The worker resolves its executable path; Windows TEMP may use an 8.3 alias.
+        return Path(temp.name).resolve()
 
     def apply(self):
         with patch.multiple(update.sys, executable=str(self.worker), frozen=True, create=True):
@@ -202,10 +203,12 @@ class UpdateInstallTests(unittest.TestCase):
     def test_acknowledged_update_is_not_rolled_back_when_backup_cannot_be_deleted(self):
         backup = self.stage / "previous.exe"
         launched_versions = []
+        blocked_unlinks = []
         unlink = Path.unlink
 
         def unlink_path(path, *args, **kwargs):
             if path == backup:
+                blocked_unlinks.append(path)
                 raise PermissionError("Backup is temporarily locked")
             return unlink(path, *args, **kwargs)
 
@@ -223,4 +226,5 @@ class UpdateInstallTests(unittest.TestCase):
             self.apply()
         self.assertEqual(launched_versions, [self.new_exe])
         self.assertEqual(self.target.read_bytes(), self.new_exe)
+        self.assertIn(backup, blocked_unlinks)
         self.assertEqual(backup.read_bytes(), self.old_exe)
