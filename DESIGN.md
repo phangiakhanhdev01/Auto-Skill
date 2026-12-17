@@ -26,3 +26,9 @@ Font mặc định là Segoe UI. Tk nhận cỡ chữ theo point (pt).
 
 `Rhea.tab_padding()` tính đệm theo DPI và chiều cao chữ để tab
 vẫn đọc được khi tăng tỷ lệ hiển thị. Tab đang chọn và chưa chọn có cùng chiều cao.
+
+## Bề mặt
+
+Ba tab, phần đầu cửa sổ và trạng thái dùng chung nền `BACKGROUND`.
+Dùng tiêu đề và khoảng cách để phân nhóm, không dùng thẻ nền lồng nhau.
+Giữ nền riêng cho điều khiển, tab đang chọn và hộp thoại.

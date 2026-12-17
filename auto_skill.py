@@ -1899,6 +1899,11 @@ class SkillController:
             arrowsize=11,
         )
         style.map("Vertical.TScrollbar", background=[("active", Rhea.MUTED_FOREGROUND)])
+        style.configure(
+            "Workspace.Vertical.TScrollbar",
+            troughcolor=Rhea.BACKGROUND,
+            bordercolor=Rhea.BACKGROUND,
+        )
 
         style.configure("Picker.TFrame", background=Rhea.CARD)
         style.configure(
@@ -2004,14 +2009,14 @@ class SkillController:
         style.configure("Profile.TMenubutton", background=Rhea.FIELD)
 
     def _build_ui(self):
-        header = tk.Frame(self.root, bg=Rhea.CARD, padx=18, pady=6)
+        header = tk.Frame(self.root, bg=Rhea.BACKGROUND, padx=18, pady=6)
         header.pack(fill="x")
-        title_row = tk.Frame(header, bg=Rhea.CARD)
+        title_row = tk.Frame(header, bg=Rhea.BACKGROUND)
         title_row.pack(fill="x", pady=(1, 0))
         tk.Label(
             title_row,
             text="Auto Skill",
-            bg=Rhea.CARD,
+            bg=Rhea.BACKGROUND,
             fg=Rhea.FOREGROUND,
             font=Rhea.APP_TITLE_FONT,
         ).pack(side="left", anchor="w")
@@ -2031,7 +2036,7 @@ class SkillController:
         tk.Label(
             title_row,
             text=f"v{APP_VERSION}",
-            bg=Rhea.CARD,
+            bg=Rhea.BACKGROUND,
             fg=Rhea.SUBTLE_FOREGROUND,
             font=Rhea.CAPTION_FONT,
         ).pack(side="right", anchor="e", pady=(5, 0))
@@ -2182,9 +2187,9 @@ class SkillController:
         )
         self.add_skill_button.pack(side="right")
 
-        skill_panel = tk.Frame(content, bg=Rhea.CARD, pady=4)
+        skill_panel = tk.Frame(content, bg=Rhea.BACKGROUND, pady=4)
         skill_panel.pack(fill="both", expand=True)
-        self.skill_header_frame = tk.Frame(skill_panel, bg=Rhea.CARD)
+        self.skill_header_frame = tk.Frame(skill_panel, bg=Rhea.BACKGROUND)
         self.skill_header_frame.configure(height=23)
         self.skill_header_font = tkfont.Font(root=self.root, font=Rhea.CAPTION_STRONG_FONT)
         skill_font = tkfont.Font(root=self.root, font=Rhea.CONTROL_FONT)
@@ -2206,7 +2211,7 @@ class SkillController:
             header_label = tk.Label(
                 self.skill_header_frame,
                 text=label,
-                bg=Rhea.CARD,
+                bg=Rhea.BACKGROUND,
                 fg=Rhea.SUBTLE_FOREGROUND,
                 font=self.skill_header_font,
                 anchor="w",
@@ -2218,17 +2223,20 @@ class SkillController:
             skill_panel,
             height=148,
             yscrollincrement=1,
-            bg=Rhea.CARD,
+            bg=Rhea.BACKGROUND,
             highlightthickness=0,
             bd=0,
         )
         self.skill_canvas.grid(row=1, column=0, sticky="nsew", padx=(4, 2))
         self.skill_scrollbar = ttk.Scrollbar(
-            skill_panel, orient="vertical", command=self.skill_canvas.yview
+            skill_panel,
+            orient="vertical",
+            command=self.skill_canvas.yview,
+            style="Workspace.Vertical.TScrollbar",
         )
         self.skill_scrollbar.grid(row=1, column=1, sticky="ns")
         self.skill_canvas.configure(yscrollcommand=self.skill_scrollbar.set)
-        self.skill_rows_frame = tk.Frame(self.skill_canvas, bg=Rhea.CARD)
+        self.skill_rows_frame = tk.Frame(self.skill_canvas, bg=Rhea.BACKGROUND)
         self.skill_canvas_window = self.skill_canvas.create_window(
             (0, 0), window=self.skill_rows_frame, anchor="nw"
         )
@@ -2255,12 +2263,12 @@ class SkillController:
             font=Rhea.SECTION_FONT,
         )
         timing_heading.pack(anchor="w", pady=(2, 6))
-        settings = tk.Frame(settings_content, bg=Rhea.CARD, padx=12, pady=8)
+        settings = tk.Frame(settings_content, bg=Rhea.BACKGROUND, padx=12, pady=8)
         settings.pack(fill="x")
         tk.Label(
             settings,
             text="Nhịp lặp khi hồi chiêu = 0",
-            bg=Rhea.CARD,
+            bg=Rhea.BACKGROUND,
             fg=Rhea.SECONDARY_FOREGROUND,
             font=Rhea.BODY_FONT,
         ).grid(row=0, column=0, sticky="w")
@@ -2274,12 +2282,12 @@ class SkillController:
         interval_entry.grid(row=0, column=1, padx=(12, 8))
         self.fixed_run_configuration_controls.append((interval_entry, tk.NORMAL))
         tk.Label(
-            settings, text="ms", bg=Rhea.CARD, fg=Rhea.MUTED_FOREGROUND, font=Rhea.BODY_FONT
+            settings, text="ms", bg=Rhea.BACKGROUND, fg=Rhea.MUTED_FOREGROUND, font=Rhea.BODY_FONT
         ).grid(row=0, column=2, sticky="w")
         tk.Label(
             settings,
             text="Khoảng cách giữa phím",
-            bg=Rhea.CARD,
+            bg=Rhea.BACKGROUND,
             fg=Rhea.SECONDARY_FOREGROUND,
             font=Rhea.BODY_FONT,
         ).grid(row=1, column=0, sticky="w", pady=(4, 0))
@@ -2293,7 +2301,7 @@ class SkillController:
         key_gap_entry.grid(row=1, column=1, padx=(12, 8), pady=(4, 0))
         self.fixed_run_configuration_controls.append((key_gap_entry, tk.NORMAL))
         tk.Label(
-            settings, text="ms", bg=Rhea.CARD, fg=Rhea.MUTED_FOREGROUND, font=Rhea.BODY_FONT
+            settings, text="ms", bg=Rhea.BACKGROUND, fg=Rhea.MUTED_FOREGROUND, font=Rhea.BODY_FONT
         ).grid(row=1, column=2, sticky="w", pady=(4, 0))
         auto_button = RoundedButton(
             settings,
@@ -2340,12 +2348,12 @@ class SkillController:
 
         settings.bind("<Configure>", layout_timing)
 
-        hotkey_panel = tk.Frame(settings_content, bg=Rhea.CARD, padx=12, pady=8)
+        hotkey_panel = tk.Frame(settings_content, bg=Rhea.BACKGROUND, padx=12, pady=8)
         hotkey_panel.pack(fill="x", pady=(12, 0))
         hotkey_heading = tk.Label(
             hotkey_panel,
             text="PHÍM TẮT TOÀN CỤC",
-            bg=Rhea.CARD,
+            bg=Rhea.BACKGROUND,
             fg=Rhea.MUTED_FOREGROUND,
             font=Rhea.SECTION_FONT,
         )
@@ -2353,7 +2361,7 @@ class SkillController:
             tk.Label(
                 hotkey_panel,
                 text=text,
-                bg=Rhea.CARD,
+                bg=Rhea.BACKGROUND,
                 fg=Rhea.MUTED_FOREGROUND,
                 font=Rhea.CONTROL_FONT,
                 anchor="w",
@@ -2364,7 +2372,7 @@ class SkillController:
             tk.Label(
                 hotkey_panel,
                 text=text,
-                bg=Rhea.CARD,
+                bg=Rhea.BACKGROUND,
                 fg=Rhea.FOREGROUND,
                 font=Rhea.CONTROL_FONT,
                 anchor="w",
@@ -2538,16 +2546,16 @@ class SkillController:
         self._layout_main_actions = layout_actions
         layout_actions()
 
-        status_bar = tk.Frame(footer, bg=Rhea.CARD, padx=10, pady=6)
+        status_bar = tk.Frame(footer, bg=Rhea.BACKGROUND, padx=10, pady=6)
         status_bar.pack(fill="x", pady=(6, 0))
         self.runtime_state_label = tk.Label(
-            status_bar, bg=Rhea.CARD, font=Rhea.SECTION_FONT, anchor="w"
+            status_bar, bg=Rhea.BACKGROUND, font=Rhea.SECTION_FONT, anchor="w"
         )
         self.runtime_state_label.pack(fill="x")
         status_label = tk.Label(
             status_bar,
             textvariable=self.status,
-            bg=Rhea.CARD,
+            bg=Rhea.BACKGROUND,
             fg=Rhea.SECONDARY_FOREGROUND,
             font=Rhea.CONTROL_FONT,
             anchor="w",
@@ -2576,7 +2584,11 @@ class SkillController:
         )
         canvas.grid(row=0, column=0, sticky="nsew")
         scrollbar = ttk.Scrollbar(
-            viewport, orient="vertical", command=canvas.yview, takefocus=False
+            viewport,
+            orient="vertical",
+            command=canvas.yview,
+            takefocus=False,
+            style="Workspace.Vertical.TScrollbar",
         )
         scrollbar.grid(row=0, column=1, sticky="ns")
         scrollbar.grid_remove()
@@ -2597,31 +2609,31 @@ class SkillController:
             self._resize_main_viewport()
 
     def _build_about(self, parent):
-        summary = tk.Frame(parent, bg=Rhea.CARD, padx=14, pady=12)
+        summary = tk.Frame(parent, bg=Rhea.BACKGROUND, padx=14, pady=12)
         summary.pack(fill="x")
         tk.Label(
             summary,
             text="Auto Skill",
-            bg=Rhea.CARD,
+            bg=Rhea.BACKGROUND,
             fg=Rhea.FOREGROUND,
             font=Rhea.ABOUT_TITLE_FONT,
         ).pack(anchor="w")
         self.about_version = tk.Label(
-            summary, bg=Rhea.CARD, fg=Rhea.SECONDARY_FOREGROUND, font=Rhea.BODY_FONT
+            summary, bg=Rhea.BACKGROUND, fg=Rhea.SECONDARY_FOREGROUND, font=Rhea.BODY_FONT
         )
         self.about_version.pack(anchor="w", pady=(2, 8))
         if portable_update.PREVIEW_TAG:
             tk.Label(
                 summary,
                 text="Kênh thử nghiệm",
-                bg=Rhea.CARD,
+                bg=Rhea.BACKGROUND,
                 fg=Rhea.SECONDARY_FOREGROUND,
                 font=Rhea.CONTROL_STRONG_FONT,
             ).pack(anchor="w", pady=(0, 6))
         description = tk.Label(
             summary,
             text="Gửi phím theo hồ sơ cho cửa sổ bạn chọn.",
-            bg=Rhea.CARD,
+            bg=Rhea.BACKGROUND,
             fg=Rhea.FOREGROUND,
             font=Rhea.BODY_FONT,
             anchor="w",
@@ -2937,11 +2949,11 @@ class SkillController:
                 variable=self.enabled[index],
                 text=str(index + 1),
                 width=0,
-                bg=Rhea.CARD,
-                activebackground=Rhea.CARD,
+                bg=Rhea.BACKGROUND,
+                activebackground=Rhea.BACKGROUND,
                 selectcolor=Rhea.RAISED,
                 highlightthickness=2,
-                highlightbackground=Rhea.CARD,
+                highlightbackground=Rhea.BACKGROUND,
                 highlightcolor=Rhea.FOCUS,
                 fg=Rhea.FOREGROUND,
                 activeforeground=Rhea.FOREGROUND,
@@ -3028,7 +3040,7 @@ class SkillController:
                     tk.Label(
                         self.skill_rows_frame,
                         text=self._tr(heading),
-                        bg=Rhea.CARD,
+                        bg=Rhea.BACKGROUND,
                         fg=Rhea.MUTED_FOREGROUND,
                         font=Rhea.CONTROL_FONT,
                         anchor="w",
