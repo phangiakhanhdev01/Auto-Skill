@@ -2,6 +2,8 @@
 
 Tiện ích Windows gửi các phím kỹ năng đã chọn khi một cửa sổ của tệp EXE đã chọn đang ở phía trước.
 
+**[Tải AutoSkill.exe cho Windows (bản ổn định mới nhất)](https://github.com/phangiakhanhdev01/Auto-Skill/releases/latest/download/AutoSkill.exe)**
+
 ## Phiên bản và release notes
 
 Phiên bản hiện tại nằm trong [VERSION](VERSION). Mỗi lần phát hành, cập nhật file này và thêm mục tương ứng vào [CHANGELOG.md](CHANGELOG.md); `build.ps1` dùng cùng phiên bản cho giao diện và metadata của file EXE.
