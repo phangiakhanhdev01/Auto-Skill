@@ -332,7 +332,16 @@ ENGLISH_TEXT = {
     "Không thể hoàn tất xóa hồ sơ hoặc khôi phục cài đặt. Hãy mở lại ứng dụng để nạp dữ liệu mới nhất.": (
         "Could not restore settings after the profile deletion failed. Reopen the app to load the latest data."
     ),
-    "Không đăng ký được {hotkey}: {reason} · Dùng nút trong cửa sổ": "Could not register {hotkey}: {reason} · Use the buttons in the window",
+    "Không đăng ký được {hotkey}: tổ hợp này đang được ứng dụng khác sử dụng.": (
+        "Could not register {hotkey}: this shortcut is already in use by another application."
+    ),
+    "Không đăng ký được {hotkey}: Windows báo lỗi {code}.": "Could not register {hotkey}: Windows error {code}.",
+    "Chưa thể bắt đầu: hãy chọn và áp dụng phím Dừng ngay trong Cài đặt.": (
+        "Start is locked: choose and apply an Emergency Stop shortcut in Settings."
+    ),
+    "Đang chờ Windows xác nhận phím Dừng ngay.": "Waiting for Windows to confirm the Emergency Stop shortcut.",
+    "Bộ xử lý phím tắt đã dừng. Hãy mở lại ứng dụng.": "The hotkey service stopped. Restart the app.",
+    "Hãy dừng trước khi đổi phím tắt.": "Stop before changing hotkeys.",
     "tổ hợp này đang được ứng dụng khác sử dụng": "this shortcut is already in use by another application",
     "Windows báo lỗi {code}: {error}": "Windows error {code}: {error}",
     "Phím tắt bị trùng": "Duplicate hotkeys",
@@ -395,10 +404,6 @@ ENGLISH_TEXT = {
 ENGLISH_TEXT_REVERSE = {english: vietnamese for vietnamese, english in ENGLISH_TEXT.items()}
 ENGLISH_DYNAMIC_TEXT = (
     (r"Không nhận diện được phím (.+)\.", "Unrecognized key {0}."),
-    (
-        r"Không đăng ký được (.+): (.+) · Dùng nút trong cửa sổ",
-        "Could not register {0}: {1} · Use the buttons in the window",
-    ),
     (
         r"Một hoặc nhiều phím/nút chuột không được xác nhận đã nhả\. Hãy kiểm tra đầu vào game\.\n(.*)",
         "Windows did not confirm that one or more keys or mouse buttons were released. Check the game input.\n{0}",
@@ -1111,6 +1116,9 @@ class SkillController:
         self.interval_ms = 1000
         self.key_gap_ms = 80
         self.registered_hotkeys = []
+        self.hotkey_apply_pending = False
+        self.hotkey_worker_failed = threading.Event()
+        self.hotkey_notice = None
         self.hotkey_events = queue.Queue()
         self.hotkey_commands = queue.Queue()
         self.hotkey_stop_event = threading.Event()
@@ -1505,6 +1513,9 @@ class SkillController:
             if name in display_values:
                 display_values[name] = self._tr(display_values[name])
         message = self._tr(text, **display_values)
+        if self.hotkey_notice:
+            warning = self._tr(self.hotkey_notice)
+            message = warning if not message else f"{warning}\n{message}"
         if self._profiles_read_error is not None or self._settings_read_error is not None:
             if self.language == "vi":
                 warning = "Kh\u00f4ng \u0111\u1ecdc \u0111\u01b0\u1ee3c d\u1eef li\u1ec7u. T\u1ec7p g\u1ed1c \u0111\u01b0\u1ee3c gi\u1eef nguy\u00ean."
@@ -3710,26 +3721,75 @@ class SkillController:
                 else:
                     current_specs = requested_specs.copy()
                     self.hotkey_events.put(("applied", current_specs, registered.copy()))
+        except OSError:
+            # Windows input services can become unavailable. The UI must fail closed.
+            pass
         finally:
+            if not self.hotkey_stop_event.is_set():
+                self.hotkey_worker_failed.set()
+                self.hotkey_events.put(("worker_lost",))
             for hotkey_id in registered:
                 user32.UnregisterHotKey(None, hotkey_id)
 
-    def _registration_error_text(self, hotkey_id, error_code, specs=None):
+    def _set_registration_error(self, hotkey_id, error_code, specs=None):
         active_specs = specs if specs is not None else self.hotkey_specs
         label = self._format_hotkey(active_specs[hotkey_id])
         if error_code == 1409:
-            reason = "tổ hợp này đang được ứng dụng khác sử dụng"
+            self._set_status(
+                "Không đăng ký được {hotkey}: tổ hợp này đang được ứng dụng khác sử dụng.",
+                hotkey=label,
+            )
         else:
-            reason = f"Windows báo lỗi {error_code}: {ctypes.FormatError(error_code).strip()}"
-        return f"Không đăng ký được {label}: {reason} · Dùng nút trong cửa sổ"
+            self._set_status(
+                "Không đăng ký được {hotkey}: Windows báo lỗi {code}.",
+                hotkey=label,
+                code=error_code,
+            )
+
+    def _stop_hotkey_ready(self):
+        return (
+            HOTKEY_STOP in self.registered_hotkeys
+            and not self.hotkey_apply_pending
+            and not self.hotkey_worker_failed.is_set()
+        )
+
+    def _sync_hotkey_controls(self):
+        self.toggle_button.configure(
+            state=tk.NORMAL if self.running or self._stop_hotkey_ready() else tk.DISABLED
+        )
+        self.apply_hotkeys_button.configure(
+            state=tk.DISABLED
+            if self.running or self.hotkey_apply_pending or self.hotkey_worker_failed.is_set()
+            else tk.NORMAL
+        )
+
+    def _sync_hotkey_registration(self, registered):
+        self.registered_hotkeys = registered
+        if self.hotkey_worker_failed.is_set():
+            self.hotkey_notice = "Bộ xử lý phím tắt đã dừng. Hãy mở lại ứng dụng."
+        elif HOTKEY_STOP not in registered:
+            self.hotkey_notice = (
+                "Chưa thể bắt đầu: hãy chọn và áp dụng phím Dừng ngay trong Cài đặt."
+            )
+        else:
+            self.hotkey_notice = None
+        if self.running and not self._stop_hotkey_ready():
+            self.stop()
+        self._sync_hotkey_controls()
 
     def _update_hotkey_labels(self):
         toggle_text = "DỪNG" if self.running else "BẮT ĐẦU"
         self.toggle_button.configure(text=self._tr(toggle_text))
         self.stop_button.configure(text=self._tr("DỪNG NGAY"))
+        self._sync_hotkey_controls()
         self._layout_main_actions()
 
     def apply_hotkeys(self):
+        if self.running:
+            self._set_status("Hãy dừng trước khi đổi phím tắt.")
+            return False
+        if self.hotkey_apply_pending or self.hotkey_worker_failed.is_set():
+            return False
         requested_specs = self._current_hotkey_specs()
         if len(set(requested_specs.values())) != len(requested_specs):
             self._showerror(
@@ -3739,6 +3799,8 @@ class SkillController:
             )
             return False
 
+        self.hotkey_apply_pending = True
+        self._sync_hotkey_controls()
         self._set_status("Đang áp dụng phím tắt...")
         self.hotkey_commands.put(("apply", requested_specs.copy()))
         return True
@@ -3757,7 +3819,7 @@ class SkillController:
                 self.stop()
 
             elif event_type == "registered":
-                self.registered_hotkeys = event[1]
+                self._sync_hotkey_registration(event[1])
                 labels = ", ".join(
                     self._format_hotkey(self.hotkey_specs[hotkey_id])
                     for hotkey_id in self.registered_hotkeys
@@ -3765,12 +3827,19 @@ class SkillController:
                 self._set_status("Đã đăng ký phím tắt: {labels}", labels=labels)
 
             elif event_type == "registration_error":
-                self.registered_hotkeys = []
+                self._sync_hotkey_registration([])
                 failure, specs = event[1], event[2]
-                self._set_status(self._registration_error_text(*failure, specs))
+                self._set_registration_error(*failure, specs)
+
+            elif event_type == "worker_lost":
+                self.hotkey_apply_pending = False
+                self._sync_hotkey_registration([])
+                self._set_status("")
 
             elif event_type == "applied":
-                self.hotkey_specs, self.registered_hotkeys = event[1], event[2]
+                self.hotkey_specs = event[1]
+                self.hotkey_apply_pending = False
+                self._sync_hotkey_registration(event[2])
                 self._update_hotkey_labels()
                 previous_status = self._status_source
                 # Modal feedback here would block the poll that handles Emergency Stop.
@@ -3790,16 +3859,15 @@ class SkillController:
             elif event_type == "apply_failed":
                 failure, requested_specs, previous_specs, restore_failure, registered = event[1:]
                 self.hotkey_specs = previous_specs
-                self.registered_hotkeys = registered
+                self.hotkey_apply_pending = False
+                self._sync_hotkey_registration(registered)
                 self._set_hotkey_vars(previous_specs)
                 self._update_hotkey_labels()
                 self._save_settings()
                 if restore_failure:
-                    self._set_status(
-                        self._registration_error_text(*restore_failure, previous_specs)
-                    )
+                    self._set_registration_error(*restore_failure, previous_specs)
                 else:
-                    self._set_status(self._registration_error_text(*failure, requested_specs))
+                    self._set_registration_error(*failure, requested_specs)
 
         self.root.after(40, self._poll_hotkeys)
 
@@ -3810,6 +3878,7 @@ class SkillController:
             self.start()
 
     def _set_run_configuration_locked(self, locked):
+        self._sync_hotkey_controls()
         for control, enabled_state in self.run_configuration_controls:
             control.configure(state=tk.DISABLED if locked else enabled_state)
 
@@ -4271,6 +4340,10 @@ class SkillController:
     def start(self):
         if self.stopping or self.closing or self.choosing_game or self._modal_depth:
             return
+        if not self._stop_hotkey_ready():
+            if self.hotkey_notice is None:
+                self._set_status("Đang chờ Windows xác nhận phím Dừng ngay.")
+            return
         if not self.game_path:
             self._showerror(
                 "Chưa chọn game", "Hãy chọn cửa sổ hoặc tệp EXE của game.", parent=self.root
@@ -4513,6 +4586,9 @@ class SkillController:
     def _dispatch_next_skill(self):
         self.dispatch_after_id = None
         if not self.running:
+            return
+        if self.hotkey_worker_failed.is_set():
+            self.stop()
             return
 
         if self.pending_release_keys:

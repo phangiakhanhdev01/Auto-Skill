@@ -10,6 +10,8 @@ import auto_skill as app
 
 
 class RuntimeSafetyTests(unittest.TestCase):
+    real_hotkey_worker = staticmethod(app.SkillController._hotkey_worker)
+
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
@@ -36,6 +38,74 @@ class RuntimeSafetyTests(unittest.TestCase):
             self.root.after_cancel(callback)
         self.root.destroy()
 
+    def test_stop_shortcut_must_be_confirmed_and_recovers_after_conflict(self):
+        c = self.controller
+        with patch.object(c, "_tick") as tick, patch.object(self.root, "after"):
+            c.start()
+            tick.assert_not_called()
+            self.assertFalse(c.running)
+            self.assertEqual(c.toggle_button.button_state, tk.DISABLED)
+            c.hotkey_events.put(("registration_error", (app.HOTKEY_STOP, 1409), c.hotkey_specs))
+            c._poll_hotkeys()
+            c.toggle_language()
+            self.assertIn("already in use", c.status.get())
+            c._set_status("Ready")
+            self.assertIn("Emergency Stop", c.status.get())
+            c.start()
+            tick.assert_not_called()
+            c.hotkey_events.put(("applied", c.hotkey_specs, list(c.hotkey_specs)))
+            c._poll_hotkeys()
+            self.assertEqual(c.toggle_button.button_state, tk.NORMAL)
+            c.start()
+            tick.assert_called_once()
+
+    def test_rebind_rejects_running_and_blocks_start_until_apply_ack(self):
+        c = self.controller
+        with patch.object(c, "_tick") as tick, patch.object(self.root, "after"):
+            c.hotkey_events.put(("registered", list(c.hotkey_specs)))
+            c._poll_hotkeys()
+            c.start()
+            self.assertFalse(c.apply_hotkeys())
+            self.assertTrue(c.hotkey_commands.empty())
+            c.stop()
+            self.assertTrue(c.apply_hotkeys())
+            c.hotkey_events.put(("hotkey", app.HOTKEY_TOGGLE))
+            c._poll_hotkeys()
+            self.assertFalse(c.running)
+            self.assertEqual(tick.call_count, 1)
+            self.assertFalse(c.apply_hotkeys())
+            c.hotkey_events.put(("applied", c.hotkey_specs, list(c.hotkey_specs)))
+            c._poll_hotkeys()
+            c.start()
+            self.assertEqual(tick.call_count, 2)
+
+    def test_worker_exit_stops_pending_dispatch_and_releases_held_key(self):
+        c = self.controller
+        with (
+            patch.object(c, "_register_hotkey_specs", return_value=(list(c.hotkey_specs), None)),
+            patch.object(app.user32, "PeekMessageW", side_effect=OSError("worker unavailable")),
+            patch.object(app.user32, "UnregisterHotKey"),
+        ):
+            self.real_hotkey_worker(c, c.hotkey_specs)
+        c.running = True
+        c.held_skill_keys[0] = "A"
+        c.pending_skill_slots = [1]
+        with (
+            patch.object(app, "press_key") as press,
+            patch.object(app, "release_key") as release,
+            patch.object(self.root, "after"),
+        ):
+            c._dispatch_next_skill()
+            self.assertFalse(c.running)
+            press.assert_not_called()
+            release.assert_called_once_with("A")
+            c._poll_hotkeys()
+            c.language = "en"
+            c._set_status("Ready")
+            self.assertIn("Restart", c.status.get())
+            self.assertEqual(c.toggle_button.button_state, tk.DISABLED)
+            self.assertFalse(c.apply_hotkeys())
+
     def test_apply_feedback_does_not_block_the_next_emergency_stop(self):
         c = self.controller
         specs = {app.HOTKEY_TOGGLE: ("Ctrl", "F6"), app.HOTKEY_STOP: ("Ctrl", "F7")}
@@ -52,6 +122,7 @@ class RuntimeSafetyTests(unittest.TestCase):
 
     def test_confirmation_modal_blocks_start_but_allows_stop(self):
         c = self.controller
+        c.registered_hotkeys = list(c.hotkey_specs)
 
         def modal(dialog):
             c.toggle()

@@ -63,6 +63,7 @@ class ProfileSafetyTests(unittest.TestCase):
     def open_controller(self, *, another=False):
         window = tk.Toplevel(self.root) if another else self.root
         controller = app.SkillController(window)
+        controller.registered_hotkeys = list(controller.hotkey_specs)
         self.root.update_idletasks()
         return controller
 

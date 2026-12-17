@@ -312,6 +312,9 @@ class ControllerTestCase(unittest.TestCase):
             self.skipTest(f"Tk is unavailable: {error}")
         self.addCleanup(destroy_tk_root, self.root)
         self.controller = app.SkillController(self.root)
+        # This fixture replaces the worker, so explicitly simulate successful registration.
+        self.controller.registered_hotkeys = list(self.controller.hotkey_specs)
+        self.controller._update_hotkey_labels()
         game = Path(self.app_data.name) / "Fixture.exe"
         game.touch()
         self.controller.game_path = app.normalize_game_path(str(game))
@@ -1808,6 +1811,10 @@ class SchedulerTests(unittest.TestCase):
         controller.runtime_state = "stopped"
         controller.runtime_state_label = Mock()
         controller.language = "en"
+        controller.registered_hotkeys = [app.HOTKEY_STOP]
+        controller.hotkey_apply_pending = False
+        controller.hotkey_worker_failed = threading.Event()
+        controller.hotkey_notice = None
         controller.running = True
         controller._status_source = ("", {})
         controller.pending_release_keys = {}
