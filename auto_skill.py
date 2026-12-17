@@ -4007,7 +4007,8 @@ class SkillController:
             summary_template = "Các kỹ năng đều có cooldown riêng; nhịp mặc định không ảnh hưởng. Tải ước tính {load:.2f}/{capacity:.2f} phím/giây."
             summary_values = {"load": fixed_load, "capacity": capacity_per_second}
 
-        self._save_settings()
+        if not self._save_settings():
+            return False
         self._set_status(summary_template, **summary_values)
         self._showinfo("Cấu hình tự động", self.status.get(), parent=self.root)
         return True

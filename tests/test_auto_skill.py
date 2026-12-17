@@ -1,4 +1,5 @@
 import copy
+import io
 import json
 import os
 import queue
@@ -8,6 +9,8 @@ import threading
 import time
 import tkinter as tk
 import unittest
+from contextlib import closing
+from http.client import IncompleteRead
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -357,6 +360,60 @@ class ControllerTestCase(unittest.TestCase):
             style.lookup("Workspace.TNotebook.Tab", "bordercolor", ("focus", "selected")),
             app.Rhea.FOCUS,
         )
+
+    def test_interrupted_metadata_or_asset_enables_retry_and_removes_partial_download(self):
+        c = self.controller
+        release = {
+            "tag_name": "v1.0.1",
+            "draft": False,
+            "prerelease": False,
+            "assets": [
+                {
+                    "name": "AutoSkill.exe",
+                    "state": "uploaded",
+                    "size": 10,
+                    "digest": "sha256:" + "0" * 64,
+                }
+            ],
+        }
+
+        def immediate_thread(*, target, daemon):
+            return Mock(start=target)
+
+        with (
+            patch.object(app.sys, "frozen", True, create=True),
+            patch.object(app, "APP_VERSION", "1.0.0"),
+            patch.object(app.threading, "Thread", side_effect=immediate_thread),
+            patch.object(tempfile, "tempdir", self.app_data.name),
+            patch.object(self.root, "after") as schedule,
+        ):
+            for phase, expected_state in (("metadata", "error"), ("asset", "download_error")):
+                with self.subTest(phase=phase):
+                    c._set_update_state("idle")
+                    if phase == "metadata":
+                        responses = [closing(Mock(read=Mock(side_effect=IncompleteRead(b""))))]
+                    else:
+                        responses = [
+                            io.BytesIO(json.dumps(release).encode()),
+                            closing(Mock(read=Mock(side_effect=[b"MZ", IncompleteRead(b"")]))),
+                        ]
+                    with patch.object(app.portable_update, "build_opener") as opener:
+                        opener.return_value.open.side_effect = responses
+                        c._check_update()
+                        schedule.reset_mock()
+                        c._poll_update()
+                    self.assertEqual(c.update_state[0], expected_state)
+                    self.assertEqual(str(c.check_update_button.cget("state")), "normal")
+                    self.assertIsNone(c.update_package)
+                    self.assertEqual(
+                        list(Path(self.app_data.name).glob("AutoSkill-download-*")), []
+                    )
+                    schedule.assert_not_called()
+
+            with patch.object(app.portable_update, "check_latest", return_value=None):
+                c._check_update()
+                c._poll_update()
+            self.assertEqual(c.update_state[0], "latest")
 
     def test_ready_update_requires_click_and_cancel_keeps_running(self):
         c = self.controller
@@ -1302,6 +1359,21 @@ class ControllerTestCase(unittest.TestCase):
         self.assertNotIn(active_name, self.controller.profiles)
         self.assertEqual(self.controller.active_profile_name, "Replacement")
         self.assertEqual(self.controller.interval.get(), "2000")
+
+    def test_auto_configure_keeps_save_error_and_in_memory_interval(self):
+        c = self.controller
+        c.interval.set("9999")
+        self.assertTrue(c._save_settings())
+        saved = c.settings_path.read_bytes()
+        with (
+            patch.object(app, "_write_json_atomically", side_effect=OSError("disk full")),
+            patch.object(c, "_showinfo") as success,
+        ):
+            self.assertFalse(c.auto_configure())
+        success.assert_not_called()
+        self.assertIn("disk full", c.status.get())
+        self.assertNotEqual(c.interval.get(), "9999")
+        self.assertEqual(c.settings_path.read_bytes(), saved)
 
     def test_auto_configure_success_and_capacity_failure(self):
         with patch.object(self.controller, "_showinfo") as showinfo:

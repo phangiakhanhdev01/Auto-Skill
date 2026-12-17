@@ -7,7 +7,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
+from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -100,6 +102,7 @@ class ReleaseRedirects(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+@contextmanager
 def open_release(url, *, asset=False):
     hosts = (
         {"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
@@ -107,7 +110,14 @@ def open_release(url, *, asset=False):
         else {"api.github.com"}
     )
     opener = build_opener(ReleaseRedirects(hosts))
-    return opener.open(Request(url, headers={"User-Agent": "Auto-Skill-Portable"}), timeout=12)
+    try:
+        with opener.open(
+            Request(url, headers={"User-Agent": "Auto-Skill-Portable"}), timeout=12
+        ) as response:
+            yield response
+    except HTTPException as error:
+        # urllib may surface protocol errors while reading, after opening succeeds.
+        raise OSError("Update transfer interrupted") from error
 
 
 class ReleaseUnavailable(OSError):
@@ -159,7 +169,7 @@ def write_verified(stream, destination, offer, *, progress=None):
             copy_verified(stream, output, offer, progress=progress)
             output.flush()
             os.fsync(output.fileno())
-    except (OSError, ValueError):
+    except (OSError, ValueError, HTTPException):
         destination.unlink(missing_ok=True)
         raise
 
