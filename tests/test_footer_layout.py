@@ -5,9 +5,8 @@ import unittest
 from contextlib import ExitStack
 from unittest.mock import patch
 
-from tk_helpers import destroy_tk_root
-
 import auto_skill as app
+from tests.tk_helpers import destroy_tk_root
 
 
 class FooterLayoutTests(unittest.TestCase):

@@ -3,9 +3,8 @@ import unittest
 from tkinter import ttk
 from unittest.mock import patch
 
-from tk_helpers import destroy_tk_root
-
 import auto_skill as app
+from tests.tk_helpers import destroy_tk_root
 
 
 class PickerPresentationTests(unittest.TestCase):

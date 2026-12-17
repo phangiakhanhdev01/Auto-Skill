@@ -11,9 +11,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from tk_helpers import destroy_tk_root
-
 import auto_skill as app
+from tests.tk_helpers import destroy_tk_root
 
 
 class PureLogicTests(unittest.TestCase):
