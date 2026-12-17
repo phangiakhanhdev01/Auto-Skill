@@ -2475,7 +2475,8 @@ class SkillController:
         )
 
         button_row = tk.Frame(footer, bg=Rhea.BACKGROUND)
-        button_row.pack(fill="x", pady=(8, 0))
+        # Let status text grow above the actions without moving the buttons.
+        button_row.pack(side="bottom", fill="x", pady=(8, 0))
         self.toggle_button = RoundedButton(
             button_row,
             text="BẮT ĐẦU",
