@@ -1569,15 +1569,37 @@ class SkillController:
     @classmethod
     def _profile_with_draft(cls, profile, draft):
         merged = profile.copy()
+        slot_limit = len(KEY_BINDINGS)
+
+        def known_key(value):
+            return isinstance(value, str) and value in KEY_BINDINGS
+
         skills = draft.get("skills")
-        modern_skills = isinstance(skills, list) and (
-            not skills or any(isinstance(skill, dict) for skill in skills[: len(KEY_BINDINGS)])
+        modern_skills = (
+            [
+                skill
+                for skill in skills[:slot_limit]
+                if isinstance(skill, dict) and known_key(skill.get("key"))
+            ]
+            if isinstance(skills, list)
+            else []
         )
-        legacy_skills = any(
-            isinstance(draft.get(field), list) for field in ("enabled", "skill_keys", "cooldowns")
-        )
-        if modern_skills or legacy_skills:
-            merged["skills"] = cls._load_skill_configs(draft, preserve_invalid_cooldowns=True)
+        if modern_skills:
+            merged["skills"] = modern_skills
+        else:
+            legacy = {
+                field: values[:slot_limit]
+                for field in ("enabled", "skill_keys", "cooldowns")
+                if isinstance(values := draft.get(field), list)
+            }
+            if (
+                any(known_key(key) for key in legacy.get("skill_keys", ()))
+                or any(isinstance(enabled, bool) for enabled in legacy.get("enabled", ()))
+                or any(
+                    cls._parse_cooldown(value) is not None for value in legacy.get("cooldowns", ())
+                )
+            ):
+                merged["skills"] = cls._load_skill_configs(legacy, preserve_invalid_cooldowns=True)
         for field in ("interval", "key_gap"):
             value = draft.get(field)
             if isinstance(value, (str, int, float)) and not isinstance(value, bool):
@@ -1754,7 +1776,13 @@ class SkillController:
             if value is not None:
                 return str(value)
             # Keep authored text visible so it can be corrected, not run as zero.
-            return raw if preserve_invalid_cooldowns and isinstance(raw, str) else "0"
+            if (
+                preserve_invalid_cooldowns
+                and isinstance(raw, (str, int, float))
+                and not isinstance(raw, bool)
+            ):
+                return str(raw)
+            return "0"
 
         saved_skills = settings.get("skills")
         if isinstance(saved_skills, list) and saved_skills:

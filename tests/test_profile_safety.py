@@ -118,7 +118,7 @@ class ProfileSafetyTests(unittest.TestCase):
 
         self.assert_profile(controller, "Boss", "2", 700)
 
-    def test_named_legacy_arrays_and_explicit_empty_skills_keep_existing_defaults(self):
+    def test_named_legacy_arrays_override_empty_modern_skills(self):
         self.write_profiles(active="Boss")
         settings = {"active_profile": "Boss", "skills": [], "skill_keys": ["4"]}
         self.settings_path.write_text(json.dumps(settings), encoding="utf-8")
@@ -126,11 +126,25 @@ class ProfileSafetyTests(unittest.TestCase):
         self.assert_profile(controller, "Boss", "4", 2345)
         self.assertEqual(len(controller.skill_keys), app.DEFAULT_SKILL_COUNT)
 
-        settings.pop("skill_keys")
+    def test_unusable_skill_drafts_do_not_displace_a_named_preset(self):
+        self.write_profiles(active="Boss")
+        for rows in ({"skills": []}, {"cooldowns": []}, {"skills": [{}]}):
+            with self.subTest(rows=rows):
+                settings = {"active_profile": "Boss", **rows}
+                self.settings_path.write_text(json.dumps(settings), encoding="utf-8")
+                controller = self.open_controller(another=True)
+                self.assert_profile(controller, "Boss", "2", 2345)
+                self.assertEqual(len(controller.skill_keys), 1)
+                self.assertFalse(controller._profile_has_unsaved_changes())
+
+    def test_valid_disabled_skill_draft_is_not_replaced_by_saved_preset(self):
+        self.write_profiles(active="Boss")
+        settings = {"active_profile": "Boss", **self.profile("4", 700)}
+        settings["skills"][0]["enabled"] = False
         self.settings_path.write_text(json.dumps(settings), encoding="utf-8")
-        reopened = self.open_controller(another=True)
-        self.assert_profile(reopened, "Boss", "1", 2345)
-        self.assertEqual(len(reopened.skill_keys), app.DEFAULT_SKILL_COUNT)
+        controller = self.open_controller()
+        self.assert_profile(controller, "Boss", "4", 700)
+        self.assertFalse(controller.enabled[0].get())
 
     def test_legacy_profiles_without_active_marker_keep_matching_settings_draft(self):
         self.write_profiles()
@@ -272,3 +286,23 @@ class ProfileSafetyTests(unittest.TestCase):
         self.assertFalse(controller._profile_has_unsaved_changes())
         controller.cooldowns[0].set("0")
         self.assertTrue(controller._profile_has_unsaved_changes())
+
+    def test_out_of_range_numeric_cooldown_is_preserved_and_cannot_start(self):
+        self.write_profiles(active="Boss")
+        settings = {"active_profile": "Boss", **self.profile("2", 2345)}
+        settings["skills"][0]["cooldown"] = 3601
+        self.settings_path.write_text(json.dumps(settings), encoding="utf-8")
+        controller = self.open_controller()
+        self.assertEqual(controller.cooldowns[0].get(), "3601")
+        self.assertTrue(controller._profile_has_unsaved_changes())
+        fixture = self.settings_path.parent / "fixture.exe"
+        fixture.touch()
+        controller.game_path = app.normalize_game_path(str(fixture))
+        with (
+            patch.object(controller, "_show_field_error") as error,
+            patch.object(controller, "_tick") as tick,
+        ):
+            controller.start()
+        error.assert_called_once()
+        tick.assert_not_called()
+        self.assertFalse(controller.running)
