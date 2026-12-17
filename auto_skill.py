@@ -342,6 +342,8 @@ ENGLISH_TEXT = {
     "Đang chờ Windows xác nhận phím Dừng ngay.": "Waiting for Windows to confirm the Emergency Stop shortcut.",
     "Bộ xử lý phím tắt đã dừng. Hãy mở lại ứng dụng.": "The hotkey service stopped. Restart the app.",
     "Hãy dừng trước khi đổi phím tắt.": "Stop before changing hotkeys.",
+    "Hãy chờ áp dụng phím tắt xong rồi thử đặt lại.": "Wait for the hotkeys to finish applying, then try resetting again.",
+    "Hãy mở lại ứng dụng trước khi đặt lại mặc định.": "Restart the app before resetting defaults.",
     "tổ hợp này đang được ứng dụng khác sử dụng": "this shortcut is already in use by another application",
     "Windows báo lỗi {code}: {error}": "Windows error {code}: {error}",
     "Phím tắt bị trùng": "Duplicate hotkeys",
@@ -2533,7 +2535,6 @@ class SkillController:
             pady=4,
         )
         self.reset_button.pack(anchor="e", pady=(12, 0))
-        self.fixed_run_configuration_controls.append((self.reset_button, tk.NORMAL))
         self.update_events = queue.Queue()
         self.update_offer = None
         self.update_package = None
@@ -3777,11 +3778,12 @@ class SkillController:
         self.toggle_button.configure(
             state=tk.NORMAL if self.running or self._stop_hotkey_ready() else tk.DISABLED
         )
-        self.apply_hotkeys_button.configure(
-            state=tk.DISABLED
-            if self.running or self.hotkey_apply_pending or self.hotkey_worker_failed.is_set()
-            else tk.NORMAL
-        )
+        change_state = tk.NORMAL if self._can_change_hotkeys() else tk.DISABLED
+        self.apply_hotkeys_button.configure(state=change_state)
+        self.reset_button.configure(state=change_state)
+
+    def _can_change_hotkeys(self):
+        return not (self.running or self.hotkey_apply_pending or self.hotkey_worker_failed.is_set())
 
     def _sync_hotkey_registration(self, registered):
         self.registered_hotkeys = registered
@@ -3808,7 +3810,7 @@ class SkillController:
         if self.running:
             self._set_status("Hãy dừng trước khi đổi phím tắt.")
             return False
-        if self.hotkey_apply_pending or self.hotkey_worker_failed.is_set():
+        if not self._can_change_hotkeys():
             return False
         requested_specs = self._current_hotkey_specs()
         if len(set(requested_specs.values())) != len(requested_specs):
@@ -4028,8 +4030,17 @@ class SkillController:
         self._showinfo("Cấu hình tự động", self.status.get(), parent=self.root)
         return True
 
+    def _can_reset_defaults(self):
+        if self.hotkey_worker_failed.is_set():
+            self._set_status("Hãy mở lại ứng dụng trước khi đặt lại mặc định.")
+            return False
+        if self.hotkey_apply_pending:
+            self._set_status("Hãy chờ áp dụng phím tắt xong rồi thử đặt lại.")
+            return False
+        return not self.running
+
     def reset_defaults(self):
-        if self.running:
+        if not self._can_reset_defaults():
             return False
         if not self._askyesno(
             "Đặt lại mặc định",
@@ -4049,6 +4060,9 @@ class SkillController:
             HOTKEY_STOP: ("Ctrl+Alt", "F7"),
         }
 
+        # The dialog runs Tk events; the worker may no longer accept the change.
+        if not self._can_reset_defaults():
+            return False
         self.profiles[profile_name] = default_profile
         self._apply_profile_data(profile_name, default_profile)
         self._set_hotkey_vars(default_hotkeys)

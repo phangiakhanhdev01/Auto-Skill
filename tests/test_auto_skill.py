@@ -1631,6 +1631,65 @@ class ControllerTestCase(unittest.TestCase):
         self.assertEqual(self.controller.registered_hotkeys, [])
         self.assertIn("Không đăng ký được", self.controller.status.get())
 
+    def test_reset_is_unavailable_before_confirmation_when_hotkey_worker_is_lost(self):
+        controller = self.controller
+        controller.language = "en"
+        controller.hotkey_worker_failed.set()
+        controller.hotkey_events.put(("worker_lost",))
+        controller._poll_hotkeys()
+
+        with (
+            patch.object(controller, "_askyesno", return_value=True) as confirm,
+            patch.object(controller, "_save_profiles") as save_profiles,
+            patch.object(controller, "_save_settings") as save_settings,
+        ):
+            self.assertFalse(controller.reset_defaults())
+
+        self.assertEqual(controller.reset_button.button_state, tk.DISABLED)
+        self.assertIn("Restart the app", controller.status.get())
+        confirm.assert_not_called()
+        save_profiles.assert_not_called()
+        save_settings.assert_not_called()
+
+    def test_reset_keeps_profiles_unchanged_when_hotkeys_become_unavailable_in_dialog(self):
+        controller = self.controller
+        controller.language = "en"
+        controller.interval.set("500")
+        profiles = copy.deepcopy(controller.profiles)
+        for state in ("apply_pending", "worker_lost"):
+            with self.subTest(state=state):
+
+                def confirm(*_args, **_kwargs):
+                    if state == "worker_lost":
+                        controller.hotkey_worker_failed.set()
+                    else:
+                        self.assertTrue(controller.apply_hotkeys())
+                    return True
+
+                with (
+                    patch.object(controller, "_askyesno", side_effect=confirm),
+                    patch.object(controller, "_save_profiles") as save_profiles,
+                    patch.object(controller, "_save_settings") as save_settings,
+                ):
+                    self.assertFalse(controller.reset_defaults())
+
+                save_profiles.assert_not_called()
+                save_settings.assert_not_called()
+                self.assertEqual(controller.profiles, profiles)
+                self.assertEqual(controller.interval.get(), "500")
+                self.assertIn(
+                    "Restart the app" if state == "worker_lost" else "Wait",
+                    controller.status.get(),
+                )
+                if state == "apply_pending":
+                    self.assertEqual(controller.reset_button.button_state, tk.DISABLED)
+                    controller.hotkey_commands.get_nowait()
+                    controller.hotkey_events.put(
+                        ("applied", controller.hotkey_specs, list(controller.hotkey_specs))
+                    )
+                    controller._poll_hotkeys()
+                    self.assertEqual(controller.reset_button.button_state, tk.NORMAL)
+
     def test_reset_save_failure_restores_profile_and_hotkeys(self):
         original = copy.deepcopy(self.controller.profiles[self.controller.active_profile_name])
         self.controller.interval.set("500")
