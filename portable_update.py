@@ -14,6 +14,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 REPO = "phangiakhanhdev01/Auto-Skill"
 ASSET = "AutoSkill.exe"
+PRODUCT_NAME = "Auto Skill"
 PREVIEW_TAG = None
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 MAX_PACKAGE = 128 * 1024 * 1024
@@ -200,6 +201,7 @@ def prepare_install(target, package, offer, *, language="en"):
     try:
         with package.open("rb") as stream:
             write_verified(stream, staged_package, offer)
+        verify_product(staged_package, offer.version)
         shutil.copyfile(target, helper)
         # Never use a shell for paths or pass arguments that alter user settings.
         spawn_exe(
@@ -232,6 +234,73 @@ def await_replace(package, target, timeout=20):
             time.sleep(0.2)
 
 
+def sha256_stream(stream):
+    digest = hashlib.sha256()
+    while data := stream.read(256 * 1024):
+        digest.update(data)
+    return digest.digest()
+
+
+def read_windows_product(path):
+    import ctypes
+    from ctypes import wintypes
+
+    if sys.platform != "win32":
+        raise OSError("Windows executable metadata requires Windows")
+
+    # Read version resources without loading or running the candidate executable.
+    version_dll = ctypes.WinDLL("version.dll", winmode=0x00000800)  # LOAD_LIBRARY_SEARCH_SYSTEM32
+    size_of = version_dll.GetFileVersionInfoSizeW
+    size_of.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD)]
+    size_of.restype = wintypes.DWORD
+    load_info = version_dll.GetFileVersionInfoW
+    load_info.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID]
+    load_info.restype = wintypes.BOOL
+    query_info = version_dll.VerQueryValueW
+    query_info.argtypes = [
+        wintypes.LPCVOID,
+        wintypes.LPCWSTR,
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(wintypes.UINT),
+    ]
+    query_info.restype = wintypes.BOOL
+
+    filename = str(path.resolve(strict=True))
+    size = size_of(filename, None)
+    if not 0 < size <= MAX_METADATA:
+        raise ValueError("Missing or oversized Windows version resource")
+    buffer = ctypes.create_string_buffer(size)
+    if not load_info(filename, 0, size, buffer):
+        raise ValueError("Could not read Windows version resource")
+
+    def read_string(key):
+        value = ctypes.c_void_p()
+        chars = wintypes.UINT()
+        # build.ps1 embeds en-US Unicode version strings in this table.
+        name = f"\\StringFileInfo\\040904B0\\{key}"
+        if (
+            not query_info(buffer, name, ctypes.byref(value), ctypes.byref(chars))
+            or not value.value
+            or not 1 < chars.value <= size // ctypes.sizeof(ctypes.c_wchar)
+        ):
+            raise ValueError(f"Missing Windows {key}")
+        return ctypes.wstring_at(value.value, chars.value - 1)
+
+    return read_string("ProductName"), read_string("ProductVersion")
+
+
+def verify_product(path, version):
+    product_name, product_version = read_windows_product(path)
+    expected = version_tuple(version)
+    # The string ProductVersion is canonical X.Y.Z, not the four-part numeric PE version.
+    if (
+        product_name != PRODUCT_NAME
+        or expected is None
+        or version_tuple(product_version) != expected
+    ):
+        raise ValueError("Windows product name or version does not match the release")
+
+
 def verify_package(path, offer):
     with path.open("rb") as stream:
         if stream.read(2) != b"MZ":
@@ -239,6 +308,7 @@ def verify_package(path, offer):
         stream.seek(0)
         with open(os.devnull, "wb") as sink:
             copy_verified(stream, sink, offer)
+    verify_product(path, offer.version)
 
 
 def message(text):
@@ -279,10 +349,7 @@ def apply_install(args, current):
         if target.resolve(strict=True) != target or target.is_symlink():
             raise ValueError("Unsafe update destination")
         with target.open("rb") as original, worker.open("rb") as helper:
-            if (
-                hashlib.file_digest(original, "sha256").digest()
-                != hashlib.file_digest(helper, "sha256").digest()
-            ):
+            if sha256_stream(original) != sha256_stream(helper):
                 raise ValueError("Installed executable changed")
         offer = Offer(version, int(size_text), digest)
         verify_package(package, offer)
@@ -292,8 +359,11 @@ def apply_install(args, current):
         child = spawn_exe([str(target), "--portable-update-ready", str(stage), version])
         for _ in range(100):
             if ready.is_file():
-                backup.unlink(missing_ok=True)
-                ready.unlink(missing_ok=True)
+                try:
+                    backup.unlink(missing_ok=True)
+                    ready.unlink(missing_ok=True)
+                except OSError:
+                    pass  # A cleanup failure must not undo an acknowledged update.
                 return
             if child.poll() is not None:
                 raise OSError("New version did not start")

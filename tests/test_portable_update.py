@@ -3,6 +3,8 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import portable_update as update
 
@@ -67,3 +69,133 @@ class UpdateTests(unittest.TestCase):
                 with self.assertRaises(ValueError), io.BytesIO(wrong) as stream:
                     update.write_verified(stream, target, offer)
                 self.assertFalse(target.exists())
+
+
+class UpdateInstallTests(unittest.TestCase):
+    old_exe = b"MZ-current-release"
+    new_exe = b"MZ-next-release"
+    metadata = "Auto Skill", "1.1.6"
+
+    def setUp(self):
+        directory = self.enter_directory()
+        self.target = directory / "AutoSkill.exe"
+        self.target.write_bytes(self.old_exe)
+        self.stage = directory / ".auto-skill-update-fixture"
+        self.stage.mkdir()
+        self.worker = self.stage / "worker.exe"
+        self.worker.write_bytes(self.old_exe)
+        self.package = self.stage / "package.exe"
+        self.package.write_bytes(self.new_exe)
+        self.offer = update.Offer(
+            "1.1.6", len(self.new_exe), hashlib.sha256(self.new_exe).hexdigest()
+        )
+        self.args = [self.target.name, self.offer.version, str(self.offer.size), self.offer.digest]
+
+    def enter_directory(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        return Path(temp.name)
+
+    def apply(self):
+        with patch.multiple(update.sys, executable=str(self.worker), frozen=True, create=True):
+            update.apply_install(self.args, "1.1.5")
+
+    def test_download_rejects_wrong_product_and_removes_temporary_file(self):
+        download_dir = self.enter_directory()
+        with (
+            patch.object(update, "open_release", return_value=io.BytesIO(self.new_exe)),
+            patch.object(update.tempfile, "mkdtemp", return_value=str(download_dir)),
+            patch.object(update, "read_windows_product", return_value=("Other App", "1.1.6")),
+            self.assertRaises(ValueError),
+        ):
+            update.get_package(self.offer)
+        self.assertFalse(download_dir.exists())
+
+    def test_worker_leaves_original_untouched_if_product_or_release_version_does_not_match(self):
+        for metadata in (("Other App", "1.1.6"), ("Auto Skill", "1.1.5"), ("Auto Skill", "01.1.6")):
+            with (
+                self.subTest(metadata=metadata),
+                patch.object(update, "read_windows_product", return_value=metadata),
+                patch.object(
+                    update, "spawn_exe", return_value=Mock(**{"poll.return_value": 1})
+                ) as launch,
+                patch.object(update, "message") as notify,
+            ):
+                self.package.write_bytes(self.new_exe)
+                self.apply()
+                self.assertEqual(self.target.read_bytes(), self.old_exe)
+                self.assertFalse((self.stage / "previous.exe").exists())
+                notify.assert_called_once()
+                launch.assert_not_called()
+
+    def test_worker_installs_release_using_python_310_hash_api(self):
+        def acknowledge(args):
+            self.assertEqual(Path(args[0]).read_bytes(), self.new_exe)
+            (self.stage / "ready").touch()
+            return Mock()
+
+        with (
+            patch.object(update, "hashlib", SimpleNamespace(sha256=hashlib.sha256)),
+            patch.object(update, "read_windows_product", return_value=self.metadata),
+            patch.object(update, "spawn_exe", side_effect=acknowledge),
+            patch.object(update, "message") as notify,
+        ):
+            self.apply()
+        self.assertEqual(self.target.read_bytes(), self.new_exe)
+        self.assertFalse((self.stage / "previous.exe").exists())
+        notify.assert_not_called()
+
+    def test_prepare_install_rejects_mismatched_staged_version_before_launching_worker(self):
+        with (
+            patch.object(update, "read_windows_product", return_value=("Auto Skill", "1.1.5")),
+            patch.object(update, "spawn_exe") as launch,
+            self.assertRaises(ValueError),
+        ):
+            update.prepare_install(self.target, self.package, self.offer)
+        launch.assert_not_called()
+        self.assertEqual(self.target.read_bytes(), self.old_exe)
+        self.assertEqual(list(self.target.parent.glob(".auto-skill-update-*")), [self.stage])
+
+    def test_worker_restores_previous_executable_when_new_process_exits_before_acknowledgment(self):
+        launched_versions = []
+
+        def launch(args):
+            launched_versions.append(Path(args[0]).read_bytes())
+            return Mock(**{"poll.return_value": 1})
+
+        with (
+            patch.object(update, "read_windows_product", return_value=self.metadata),
+            patch.object(update, "spawn_exe", side_effect=launch),
+            patch.object(update, "message") as notify,
+        ):
+            self.apply()
+        self.assertEqual(launched_versions, [self.new_exe, self.old_exe])
+        self.assertEqual(self.target.read_bytes(), self.old_exe)
+        self.assertFalse((self.stage / "previous.exe").exists())
+        notify.assert_called_once()
+
+    def test_acknowledged_update_is_not_rolled_back_when_backup_cannot_be_deleted(self):
+        backup = self.stage / "previous.exe"
+        launched_versions = []
+        unlink = Path.unlink
+
+        def unlink_path(path, *args, **kwargs):
+            if path == backup:
+                raise PermissionError("Backup is temporarily locked")
+            return unlink(path, *args, **kwargs)
+
+        def launch(args):
+            launched_versions.append(Path(args[0]).read_bytes())
+            (self.stage / "ready").touch()
+            return Mock()
+
+        with (
+            patch.object(update, "read_windows_product", return_value=self.metadata),
+            patch.object(Path, "unlink", new=unlink_path),
+            patch.object(update, "spawn_exe", side_effect=launch),
+            patch.object(update, "message"),
+        ):
+            self.apply()
+        self.assertEqual(launched_versions, [self.new_exe])
+        self.assertEqual(self.target.read_bytes(), self.new_exe)
+        self.assertEqual(backup.read_bytes(), self.old_exe)
