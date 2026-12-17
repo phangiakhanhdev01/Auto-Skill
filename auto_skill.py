@@ -74,6 +74,7 @@ AUTO_INTERVAL_ROUNDING_MS = 50
 DEFAULT_SKILL_COUNT = 5
 LANGUAGE_OPTIONS = ("vi", "en")
 
+
 class Rhea:
     """Dark Rhea-inspired tokens; Tk keeps native widget and focus behavior."""
 
@@ -111,6 +112,7 @@ class Rhea:
         font = tkfont.Font(master=master, font=cls.CONTROL_FONT)
         scale = float(master.tk.call("tk", "scaling")) / (96 / 72)
         return max(round(cls.CONTROL_HEIGHT * scale), font.metrics("linespace") + 8)
+
 
 RUNTIME_STATE_DISPLAY = {
     "stopped": ("Đã dừng", "Stopped", Rhea.SECONDARY_FOREGROUND),
@@ -932,8 +934,13 @@ class RoundedButton(tk.Canvas):
         self.delete("all")
         focused = self._focused and self.button_state != tk.DISABLED
         self.create_rectangle(
-            1, 1, width - 2, height - 2, fill=fill,
-            outline=Rhea.FOCUS if focused else fill, width=2 if focused else 1,
+            1,
+            1,
+            width - 2,
+            height - 2,
+            fill=fill,
+            outline=Rhea.FOCUS if focused else fill,
+            width=2 if focused else 1,
         )
         self.create_text(
             width / 2,
@@ -1268,7 +1275,8 @@ class SkillController:
         entry = None
         if initial_value is not None:
             entry = ttk.Entry(
-                body, style="Picker.TEntry",
+                body,
+                style="Picker.TEntry",
             )
             entry.pack(fill="x", pady=(12, 0))
             if initial_value:
@@ -1723,7 +1731,8 @@ class SkillController:
         self._settings_save_failure = None
         profile = self._profile_from_current() if profile_override is None else profile_override
         skills = (
-            profile["skills"] if profile_override is None
+            profile["skills"]
+            if profile_override is None
             else self._load_skill_configs({"skills": profile.get("skills")})
         )
         settings = {
@@ -1779,8 +1788,12 @@ class SkillController:
         style = ttk.Style()
         style.theme_use("clam")
         style.configure(
-            "Workspace.TNotebook", background=Rhea.BACKGROUND, borderwidth=0,
-            bordercolor=Rhea.BORDER, lightcolor=Rhea.BORDER, darkcolor=Rhea.BORDER,
+            "Workspace.TNotebook",
+            background=Rhea.BACKGROUND,
+            borderwidth=0,
+            bordercolor=Rhea.BORDER,
+            lightcolor=Rhea.BORDER,
+            darkcolor=Rhea.BORDER,
             tabmargins=(0, 0, 0, 0),
         )
         style.configure(
@@ -1861,7 +1874,10 @@ class SkillController:
 
         style.configure("Picker.TFrame", background=Rhea.CARD)
         style.configure(
-            "Picker.TLabel", background=Rhea.CARD, foreground=Rhea.SECONDARY_FOREGROUND, font=("Segoe UI", 9)
+            "Picker.TLabel",
+            background=Rhea.CARD,
+            foreground=Rhea.SECONDARY_FOREGROUND,
+            font=("Segoe UI", 9),
         )
         style.configure(
             "Picker.TEntry",
@@ -1917,7 +1933,9 @@ class SkillController:
             padding=(8, 5),
         )
         style.map(
-            "Picker.TButton", background=[("active", Rhea.SECONDARY_HOVER)], bordercolor=[("focus", Rhea.FOCUS)]
+            "Picker.TButton",
+            background=[("active", Rhea.SECONDARY_HOVER)],
+            bordercolor=[("focus", Rhea.FOCUS)],
         )
         style.configure(
             "Picker.Primary.TButton",
@@ -1942,8 +1960,10 @@ class SkillController:
         # border and font so one DPI-aware token sets their outer height.
         height = Rhea.control_height(self.root)
         for widget_type, style_name in (
-            (ttk.Entry, "Picker.TEntry"), (ttk.Combobox, "Skill.TCombobox"),
-            (ttk.Menubutton, "Profile.TMenubutton"), (ttk.Button, "Picker.TButton"),
+            (ttk.Entry, "Picker.TEntry"),
+            (ttk.Combobox, "Skill.TCombobox"),
+            (ttk.Menubutton, "Profile.TMenubutton"),
+            (ttk.Button, "Picker.TButton"),
             (ttk.Button, "Picker.Primary.TButton"),
         ):
             style.configure(style_name, font=Rhea.CONTROL_FONT, padding=(6, 0, 6, 0))
@@ -2215,9 +2235,9 @@ class SkillController:
         )
         interval_entry.grid(row=0, column=1, padx=(12, 8))
         self.fixed_run_configuration_controls.append((interval_entry, tk.NORMAL))
-        tk.Label(settings, text="ms", bg=Rhea.CARD, fg=Rhea.MUTED_FOREGROUND, font=("Segoe UI", 10)).grid(
-            row=0, column=2, sticky="w"
-        )
+        tk.Label(
+            settings, text="ms", bg=Rhea.CARD, fg=Rhea.MUTED_FOREGROUND, font=("Segoe UI", 10)
+        ).grid(row=0, column=2, sticky="w")
         tk.Label(
             settings,
             text="Khoảng cách giữa phím",
@@ -2234,9 +2254,9 @@ class SkillController:
         )
         key_gap_entry.grid(row=1, column=1, padx=(12, 8), pady=(4, 0))
         self.fixed_run_configuration_controls.append((key_gap_entry, tk.NORMAL))
-        tk.Label(settings, text="ms", bg=Rhea.CARD, fg=Rhea.MUTED_FOREGROUND, font=("Segoe UI", 10)).grid(
-            row=1, column=2, sticky="w", pady=(4, 0)
-        )
+        tk.Label(
+            settings, text="ms", bg=Rhea.CARD, fg=Rhea.MUTED_FOREGROUND, font=("Segoe UI", 10)
+        ).grid(row=1, column=2, sticky="w", pady=(4, 0))
         auto_button = RoundedButton(
             settings,
             text="TỰ TÍNH",
@@ -2293,14 +2313,22 @@ class SkillController:
         )
         hotkey_headings = [
             tk.Label(
-                hotkey_panel, text=text, bg=Rhea.CARD, fg=Rhea.MUTED_FOREGROUND, font=("Segoe UI", 9),
+                hotkey_panel,
+                text=text,
+                bg=Rhea.CARD,
+                fg=Rhea.MUTED_FOREGROUND,
+                font=("Segoe UI", 9),
                 anchor="w",
             )
             for text in ("Hành động", "Tổ hợp", "Phím")
         ]
         hotkey_actions = [
             tk.Label(
-                hotkey_panel, text=text, bg=Rhea.CARD, fg=Rhea.FOREGROUND, font=("Segoe UI", 9),
+                hotkey_panel,
+                text=text,
+                bg=Rhea.CARD,
+                fg=Rhea.FOREGROUND,
+                font=("Segoe UI", 9),
                 anchor="w",
             )
             for text in ("Bắt đầu / dừng", "Dừng ngay")
@@ -2344,8 +2372,11 @@ class SkillController:
             padx=12,
             pady=4,
         )
+
         def layout_hotkeys(_event=None):
-            action_width = max(label.winfo_reqwidth() for label in hotkey_actions + hotkey_headings[:1])
+            action_width = max(
+                label.winfo_reqwidth() for label in hotkey_actions + hotkey_headings[:1]
+            )
             modifier_width = max(widget.winfo_reqwidth() for widget in self.hotkey_combos[::2])
             key_width = max(widget.winfo_reqwidth() for widget in self.hotkey_combos[1::2])
             compact = action_width + modifier_width + key_width + 40 > hotkey_panel.winfo_width()
@@ -2358,20 +2389,24 @@ class SkillController:
                     heading.grid_remove()
                 for index, action in enumerate(hotkey_actions):
                     action.grid(row=2 * index + 1, column=0, columnspan=2, sticky="w", pady=(6, 2))
-                    modifier, key = self.hotkey_combos[2 * index:2 * index + 2]
+                    modifier, key = self.hotkey_combos[2 * index : 2 * index + 2]
                     modifier.grid(row=2 * index + 2, column=0, sticky="w", padx=(0, 8))
                     key.grid(row=2 * index + 2, column=1, sticky="w")
-                self.apply_hotkeys_button.grid(row=5, column=0, columnspan=2, sticky="e", pady=(8, 0))
+                self.apply_hotkeys_button.grid(
+                    row=5, column=0, columnspan=2, sticky="e", pady=(8, 0)
+                )
             else:
                 hotkey_heading.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 4))
                 for column, heading in enumerate(hotkey_headings):
                     heading.grid(row=1, column=column, sticky="w")
                 for index, action in enumerate(hotkey_actions):
                     action.grid(row=index + 2, column=0, columnspan=1, sticky="w", pady=1)
-                    modifier, key = self.hotkey_combos[2 * index:2 * index + 2]
+                    modifier, key = self.hotkey_combos[2 * index : 2 * index + 2]
                     modifier.grid(row=index + 2, column=1, sticky="w", padx=(0, 8))
                     key.grid(row=index + 2, column=2, sticky="w")
-                self.apply_hotkeys_button.grid(row=4, column=1, columnspan=2, sticky="e", pady=(4, 0))
+                self.apply_hotkeys_button.grid(
+                    row=4, column=1, columnspan=2, sticky="e", pady=(4, 0)
+                )
 
         hotkey_panel.bind("<Configure>", layout_hotkeys)
         for action in hotkey_actions:
@@ -2526,9 +2561,15 @@ class SkillController:
         summary = tk.Frame(parent, bg=Rhea.CARD, padx=14, pady=12)
         summary.pack(fill="x")
         tk.Label(
-            summary, text="Auto Skill", bg=Rhea.CARD, fg=Rhea.FOREGROUND, font=("Segoe UI", 14, "bold")
+            summary,
+            text="Auto Skill",
+            bg=Rhea.CARD,
+            fg=Rhea.FOREGROUND,
+            font=("Segoe UI", 14, "bold"),
         ).pack(anchor="w")
-        self.about_version = tk.Label(summary, bg=Rhea.CARD, fg=Rhea.SECONDARY_FOREGROUND, font=("Segoe UI", 10))
+        self.about_version = tk.Label(
+            summary, bg=Rhea.CARD, fg=Rhea.SECONDARY_FOREGROUND, font=("Segoe UI", 10)
+        )
         self.about_version.pack(anchor="w", pady=(2, 8))
         if portable_update.PREVIEW_TAG:
             tk.Label(
@@ -2693,7 +2734,10 @@ class SkillController:
         if self.closing or not getattr(sys, "frozen", False):
             return
         if self.update_state and self.update_state[0] in {
-            "checking", "downloading", "verifying", "ready"
+            "checking",
+            "downloading",
+            "verifying",
+            "ready",
         }:
             return
         self.update_progress_value = 0
@@ -2940,17 +2984,19 @@ class SkillController:
             self.remove_skill_buttons.append(remove_button)
             self.skill_row_controls.append((remove_button, remove_state))
 
-            self.skill_compact_labels.append([
-                tk.Label(
-                    self.skill_rows_frame,
-                    text=self._tr(heading),
-                    bg=Rhea.CARD,
-                    fg=Rhea.MUTED_FOREGROUND,
-                    font=("Segoe UI", 9),
-                    anchor="w",
-                )
-                for heading in self.skill_headings[1:]
-            ])
+            self.skill_compact_labels.append(
+                [
+                    tk.Label(
+                        self.skill_rows_frame,
+                        text=self._tr(heading),
+                        bg=Rhea.CARD,
+                        fg=Rhea.MUTED_FOREGROUND,
+                        font=("Segoe UI", 9),
+                        anchor="w",
+                    )
+                    for heading in self.skill_headings[1:]
+                ]
+            )
             for control, _state in self.skill_row_controls[first_control:]:
                 control.bind(
                     "<FocusIn>",
@@ -3005,7 +3051,9 @@ class SkillController:
         else:
             stride = 5 if self.skill_compact_layout else 1
             row = index * stride
-            _left, top, _width, height = self.skill_rows_frame.grid_bbox(0, row, 5, row + stride - 1)
+            _left, top, _width, height = self.skill_rows_frame.grid_bbox(
+                0, row, 5, row + stride - 1
+            )
         y0, y1 = bounds[1], bounds[3]
         view_top = canvas.canvasy(0)
         view_bottom = canvas.canvasy(canvas.winfo_height())
@@ -3015,16 +3063,16 @@ class SkillController:
             canvas.yview_moveto((top - y0) / (y1 - y0))
         elif top + height > view_bottom:
             canvas.yview_moveto((top + height - canvas.winfo_height() - y0) / (y1 - y0))
+
     def _layout_skill_controls(self, width):
         if not self.skill_row_controls:
             return
         rows = [
-            self.skill_row_controls[offset:offset + 6]
+            self.skill_row_controls[offset : offset + 6]
             for offset in range(0, len(self.skill_row_controls), 6)
         ]
         column_widths = [
-            max(control.winfo_reqwidth() for control, _state in column)
-            for column in zip(*rows)
+            max(control.winfo_reqwidth() for control, _state in column) for column in zip(*rows)
         ]
         for index, label in enumerate(self.skill_headings):
             # Reserve space for either language, without a measurement loop when translated.
@@ -3063,11 +3111,13 @@ class SkillController:
                     label.grid_remove()
                 for column, ((control, _state), gap) in enumerate(zip(row, gaps)):
                     control.grid(
-                        row=index, column=column, sticky="w",
-                        padx=(0, gap), pady=1,
+                        row=index,
+                        column=column,
+                        sticky="w",
+                        padx=(0, gap),
+                        pady=1,
                     )
         self.root.after_idle(self._sync_skill_header_positions)
-
 
     def _skill_canvas_configured(self, event):
         self._layout_skill_controls(event.width)
@@ -4461,7 +4511,9 @@ class SkillController:
         if self.update_intent:
             try:
                 portable_update.prepare_install(
-                    Path(sys.executable), self.update_package, self.update_offer,
+                    Path(sys.executable),
+                    self.update_package,
+                    self.update_offer,
                     language=self.language,
                 )
             except (OSError, ValueError):
