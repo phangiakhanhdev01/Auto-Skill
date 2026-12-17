@@ -2161,6 +2161,7 @@ class SkillController:
             style="Skill.TCombobox",
         )
         self.profile_combo.pack(side="left")
+        self.profile_combo.bind("<MouseWheel>", self._scroll_selector)
         self.profile_combo.bind("<<ComboboxSelected>>", self._profile_selection_changed)
         self.profile_draft_label = tk.Label(
             profile_bar,
@@ -2461,6 +2462,8 @@ class SkillController:
                 style="Skill.TCombobox",
             )
             key_combo.grid(row=row, column=2, sticky="w")
+            for combo in (modifier_combo, key_combo):
+                combo.bind("<MouseWheel>", self._scroll_selector)
             self.hotkey_combos.extend((modifier_combo, key_combo))
 
         hotkey_panel.grid_columnconfigure(0, weight=1)
@@ -3021,6 +3024,14 @@ class SkillController:
             return "break"
         return None
 
+    def _scroll_selector(self, event):
+        # Handle the wheel before TCombobox can select a different value.
+        # A posted dropdown is a separate listbox with its own native bindings.
+        if event.widget.master is self.skill_rows_frame and self._scroll_skill_rows(event):
+            return "break"
+        self._scroll_main(event)
+        return "break"
+
     def _refresh_skill_rows(self):
         for child in self.skill_rows_frame.winfo_children():
             child.destroy()
@@ -3147,8 +3158,12 @@ class SkillController:
                     lambda event, slot=index: self._reveal_skill_row(slot, event.widget),
                     add="+",
                 )
-                if not isinstance(control, ttk.Combobox):
-                    control.bind("<MouseWheel>", self._scroll_skill_rows)
+                wheel = (
+                    self._scroll_selector
+                    if isinstance(control, ttk.Combobox)
+                    else self._scroll_skill_rows
+                )
+                control.bind("<MouseWheel>", wheel)
 
         self._layout_skill_controls(self.skill_canvas.winfo_width())
         self._update_skill_count()

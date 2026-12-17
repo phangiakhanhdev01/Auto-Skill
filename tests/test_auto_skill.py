@@ -1249,10 +1249,12 @@ class ControllerTestCase(unittest.TestCase):
         self.root.update()
         self.assertGreater(canvas.yview()[0], 0)
         canvas.yview_moveto(0)
-        controller.skill_key_combos[0].event_generate("<MouseWheel>", delta=-120)
-        controller.hotkey_combos[0].event_generate("<MouseWheel>", delta=-120)
+        key = controller.skill_key_combos[0]
+        original = key.get()
+        key.event_generate("<MouseWheel>", delta=-120)
         self.root.update()
-        self.assertEqual(canvas.yview()[0], 0)
+        self.assertEqual(key.get(), original)
+        self.assertGreater(canvas.yview()[0], 0)
         last = len(controller.enabled) - 1
         # Both compact and wide layouts must reveal the control receiving focus.
         focused = controller.skill_key_combos[last]
@@ -2291,6 +2293,56 @@ class HotkeyWorkerTests(unittest.TestCase):
 
 
 class CompactLayoutTests(unittest.TestCase):
+    def test_closed_selectors_scroll_their_owner_without_changing_values_at_large_scale(self):
+        with (
+            tempfile.TemporaryDirectory() as app_data,
+            patch.dict(os.environ, {"APPDATA": app_data}),
+            patch.object(app.SkillController, "_hotkey_worker", lambda *_args: None),
+            patch.object(app.SkillController, "_poll_hotkeys", lambda *_args: None),
+        ):
+            try:
+                root = tk.Tk()
+            except tk.TclError as error:
+                self.skipTest(f"Tk is unavailable: {error}")
+            self.addCleanup(destroy_tk_root, root)
+            self.addCleanup(root.tk.call, "tk", "scaling", root.tk.call("tk", "scaling"))
+            root.tk.call("tk", "scaling", 192 / 72)
+            c = app.SkillController(root)
+            root.geometry("480x660-5000+0")
+            root.update()
+
+            combo = c.skill_key_combos[0]
+            before = combo.get()
+            c.main_canvas.yview_moveto(0)
+            c.skill_canvas.yview_moveto(0)
+            main_top = c.main_canvas.yview()[0]
+            self.assertLess(c.skill_canvas.yview()[1], 1)
+            combo.event_generate("<MouseWheel>", delta=-120)
+            root.update()
+            self.assertEqual(combo.get(), before)
+            self.assertGreater(c.skill_canvas.yview()[0], 0)
+            self.assertEqual(c.main_canvas.yview()[0], main_top)
+
+            # At the top of both viewports, the event still must not cycle a key.
+            combo.current(1)
+            before = combo.get()
+            c.skill_canvas.yview_moveto(0)
+            combo.event_generate("<MouseWheel>", delta=120)
+            root.update()
+            self.assertEqual(combo.get(), before)
+            self.assertEqual(c.skill_canvas.yview()[0], 0)
+
+            c.workspace.select(c.settings_page)
+            root.update()
+            c.main_canvas.yview_moveto(0)
+            self.assertLess(c.main_canvas.yview()[1], 1)
+            combo = c.hotkey_combos[0]
+            before = combo.get()
+            combo.event_generate("<MouseWheel>", delta=-120)
+            root.update()
+            self.assertEqual(combo.get(), before)
+            self.assertGreater(c.main_canvas.yview()[0], 0)
+
     def test_skill_rows_reflow_and_bottom_actions_fit_at_large_text_scale(self):
         with (
             tempfile.TemporaryDirectory() as app_data,
