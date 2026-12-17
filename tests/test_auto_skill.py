@@ -305,18 +305,91 @@ class ControllerTestCase(unittest.TestCase):
         controller = self.controller
         game = Path(self.app_data.name) / "Sample.exe"
         game.touch()
-        with patch.object(app.filedialog, "askopenfilename", return_value=str(game)):
+        with patch.object(controller, "_pick_game_path", return_value=str(game)):
             controller._choose_game()
         expected = app.normalize_game_path(str(game))
         self.assertEqual(controller.game_path, expected)
         self.assertEqual(controller._load_settings()["game_path"], expected)
-        with patch.object(app.filedialog, "askopenfilename", return_value=""):
+        with patch.object(controller, "_pick_game_path", return_value=""):
             controller._choose_game()
         self.assertEqual(controller.game_path, expected)
         controller.running = True
-        with patch.object(app.filedialog, "askopenfilename") as picker:
+        with patch.object(controller, "_pick_game_path") as picker:
             controller._choose_game()
         picker.assert_not_called()
+
+    def test_open_window_picker_refreshes_selects_and_saves(self):
+        controller = self.controller
+        game = Path(self.app_data.name) / "Sample.exe"
+        game.touch()
+        path = app.normalize_game_path(str(game))
+        choice = app.GameWindow(42, 123, "Sample Window", path)
+        other = app.GameWindow(43, 124, "Other Window", r"c:\games\other.exe")
+        failures = []
+
+        def interact():
+            dialog = next(widget for widget in self.root.winfo_children() if isinstance(widget, tk.Toplevel))
+            try:
+                widgets = list(controller._walk_widgets(dialog))
+                table = next(widget for widget in widgets if isinstance(widget, app.ttk.Treeview))
+                buttons = {widget.cget("text"): widget for widget in widgets if isinstance(widget, app.ttk.Button)}
+                self.assertFalse(table.get_children())
+                self.assertTrue(buttons[controller._tr("Chọn")].instate(["disabled"]))
+                buttons[controller._tr("Làm mới")].invoke()
+                self.assertEqual(len(table.get_children()), 2)
+                search = next(widget for widget in widgets if isinstance(widget, app.ttk.Entry))
+                search.insert(0, "no matching game")
+                self.assertFalse(table.get_children())
+                search.delete(0, tk.END)
+                search.insert(0, "SAMPLE.EXE")
+                row, = table.get_children()
+                self.assertEqual(table.item(row)["values"][0], "Sample Window")
+                table.selection_set(row)
+                table.event_generate("<<TreeviewSelect>>")
+                self.assertTrue(buttons[controller._tr("Chọn")].instate(["!disabled"]))
+                buttons[controller._tr("Chọn")].invoke()
+            except BaseException as error:
+                failures.append(error)
+                dialog.destroy()
+
+        with patch.object(app, "list_game_windows", side_effect=[[], [choice, other]]), patch.object(
+            app, "resolve_game_window", return_value=path
+        ) as resolve:
+            self.root.after(50, interact)
+            controller._choose_game()
+
+        if failures:
+            raise failures[0]
+        resolve.assert_called_once_with(choice)
+        self.assertEqual(controller._load_settings()["game_path"], path)
+
+    def test_window_picker_browse_cancel_leaves_dialog_open(self):
+        controller = self.controller
+        previous = controller.game_path
+        seen = []
+
+        def interact():
+            dialog = next(widget for widget in self.root.winfo_children() if isinstance(widget, tk.Toplevel))
+            try:
+                button = next(
+                    widget for widget in controller._walk_widgets(dialog)
+                    if isinstance(widget, app.ttk.Button) and widget.cget("text") == controller._tr("Chọn tệp EXE")
+                )
+                button.invoke()
+                seen.append(dialog.winfo_exists())
+            finally:
+                if dialog.winfo_exists():
+                    dialog.destroy()
+
+        with patch.object(app, "list_game_windows", return_value=[]), patch.object(
+            app.filedialog, "askopenfilename", return_value=""
+        ) as browse:
+            self.root.after(50, interact)
+            controller._choose_game()
+
+        browse.assert_called_once()
+        self.assertEqual(seen, [1])
+        self.assertEqual(controller.game_path, previous)
 
     def test_profile_toolbar_keeps_save_and_localizes_secondary_actions(self):
         controller = self.controller

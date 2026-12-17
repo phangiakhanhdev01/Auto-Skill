@@ -14,6 +14,7 @@ import tkinter.font as tkfont
 from ctypes import wintypes
 from pathlib import Path
 from tkinter import filedialog, ttk
+from typing import NamedTuple
 
 if sys.platform != "win32":
     raise SystemExit("Ứng dụng này chỉ hỗ trợ Windows.")
@@ -119,6 +120,16 @@ ENGLISH_TEXT = {
     "ĐẶT LẠI": "RESET",
     "ÁP DỤNG PHÍM TẮT": "APPLY HOTKEYS",
     "Chọn game": "Choose game",
+    "Cửa sổ đang mở": "Open window",
+    "Tìm": "Search",
+    "Không tìm thấy cửa sổ phù hợp.": "No matching windows.",
+    "Chọn": "Select",
+    "Hủy": "Cancel",
+    "Làm mới": "Refresh",
+    "Chọn tệp EXE": "Browse EXE",
+    "Không có cửa sổ phù hợp.": "No eligible windows.",
+    "Cửa sổ đã thay đổi. Hãy chọn lại.": "The window changed. Select it again.",
+    "Hãy chọn cửa sổ hoặc tệp EXE của game.": "Choose a window or the game's EXE.",
     "Chưa chọn game": "No game selected",
     "Chọn tệp EXE của game": "Choose the game's EXE",
     "Tệp thực thi": "Executable files",
@@ -476,6 +487,13 @@ user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.PeekMessageW.argtypes = [ctypes.POINTER(MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT, wintypes.UINT]
 user32.PeekMessageW.restype = wintypes.BOOL
 user32.GetForegroundWindow.restype = wintypes.HWND
+WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+user32.EnumWindows.argtypes = [WNDENUMPROC, wintypes.LPARAM]
+user32.EnumWindows.restype = wintypes.BOOL
+user32.IsWindowVisible.argtypes = [wintypes.HWND]
+user32.IsWindowVisible.restype = wintypes.BOOL
+user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.GetWindowTextW.restype = ctypes.c_int
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 user32.GetWindowThreadProcessId.restype = wintypes.DWORD
 user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
@@ -500,13 +518,15 @@ def normalize_game_path(value):
     return os.path.normcase(os.path.normpath(value))
 
 
-def foreground_process_path():
-    window = user32.GetForegroundWindow()
+def window_process_id(window):
     process_id = wintypes.DWORD()
     if not window or not user32.GetWindowThreadProcessId(window, ctypes.byref(process_id)):
-        return ""
+        return 0
+    return process_id.value
 
-    process = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, process_id.value)
+
+def process_executable(pid):
+    process = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not process:
         return ""
 
@@ -515,11 +535,64 @@ def foreground_process_path():
         path_length = wintypes.DWORD(len(image_path))
         if not kernel32.QueryFullProcessImageNameW(process, 0, image_path, ctypes.byref(path_length)):
             return ""
-        if user32.GetForegroundWindow() != window:
-            return ""
         return normalize_game_path(image_path.value)
     finally:
         kernel32.CloseHandle(process)
+
+
+def foreground_process_path():
+    window = user32.GetForegroundWindow()
+    pid = window_process_id(window)
+    if not pid:
+        return ""
+    path = process_executable(pid)
+    if user32.GetForegroundWindow() != window:
+        return ""
+    return path
+
+
+class GameWindow(NamedTuple):
+    handle: int
+    pid: int
+    title: str
+    path: str
+
+
+def read_game_window(handle):
+    if not user32.IsWindowVisible(handle):
+        return None
+    pid = window_process_id(handle)
+    if not pid or pid == os.getpid():
+        return None
+    title = ctypes.create_unicode_buffer(1024)
+    if not user32.GetWindowTextW(handle, title, len(title)) or not title.value.strip():
+        return None
+    path = process_executable(pid)
+    if not path or window_process_id(handle) != pid:
+        return None
+    return GameWindow(handle, pid, title.value.strip(), path)
+
+
+def list_game_windows():
+    windows = []
+
+    @WNDENUMPROC
+    def collect(handle, _data):
+        item = read_game_window(handle)
+        if item is not None:
+            windows.append(item)
+        return True
+
+    if not user32.EnumWindows(collect, 0):
+        return []
+    return sorted(windows, key=lambda item: (item.title.casefold(), item.path, item.handle))
+
+
+def resolve_game_window(item):
+    current = read_game_window(item.handle)
+    if current is not None and (current.pid, current.path) == (item.pid, item.path):
+        return current.path
+    return ""
 
 
 def _key_input(key, key_up=False):
@@ -2698,11 +2771,7 @@ class SkillController:
             return
         self.choosing_game = True
         try:
-            chosen = filedialog.askopenfilename(
-                title=self._tr("Chọn tệp EXE của game"),
-                filetypes=[(self._tr("Tệp thực thi"), "*.exe")],
-                parent=self.root,
-            )
+            chosen = self._pick_game_path()
         finally:
             self.choosing_game = False
         if not chosen or self.closing:
@@ -2715,6 +2784,141 @@ class SkillController:
         self._render_game_choice()
         self._save_settings()
 
+    def _pick_game_path(self):
+        dialog = tk.Toplevel(self.root)
+        dialog.title(self._tr("Chọn game"))
+        dialog.transient(self.root)
+        dialog.minsize(380, 275)
+        dialog.geometry("460x310")
+        dialog.columnconfigure(0, weight=1)
+        dialog.rowconfigure(1, weight=1)
+        result = ""
+        candidates = []
+        rows = {}
+        query = tk.StringVar(master=dialog)
+        summary = tk.StringVar(master=dialog)
+        search_frame = ttk.Frame(dialog, padding=(12, 12, 12, 0))
+        search_frame.grid(row=0, column=0, sticky="ew")
+        ttk.Label(search_frame, text=self._tr("Tìm")).pack(side="left", padx=(0, 8))
+        search = ttk.Entry(search_frame, textvariable=query)
+        search.pack(side="left", fill="x", expand=True)
+        table_frame = ttk.Frame(dialog, padding=(12, 8, 12, 0))
+        table_frame.grid(row=1, column=0, sticky="nsew")
+        table_frame.columnconfigure(0, weight=1)
+        table_frame.rowconfigure(0, weight=1)
+        table = ttk.Treeview(table_frame, columns=("window", "exe"), show="headings", selectmode="browse")
+        table.heading("window", text=self._tr("Cửa sổ đang mở"))
+        table.heading("exe", text="EXE")
+        table.column("window", width=250, minwidth=130)
+        table.column("exe", width=145, minwidth=90)
+        table.grid(row=0, column=0, sticky="nsew")
+        scroll = ttk.Scrollbar(table_frame, orient="vertical", command=table.yview)
+        scroll.grid(row=0, column=1, sticky="ns")
+        table.configure(yscrollcommand=scroll.set)
+        ttk.Label(dialog, textvariable=summary, wraplength=345).grid(
+            row=2, column=0, sticky="ew", padx=12, pady=(6, 0)
+        )
+        actions = ttk.Frame(dialog, padding=(12, 8, 12, 12))
+        actions.grid(row=3, column=0, sticky="ew")
+        actions.columnconfigure(2, weight=1)
+
+        def selection_changed(_event=None):
+            selected = table.selection()
+            row = rows.get(selected[0]) if selected else None
+            accept.state(["!disabled"] if row else ["disabled"])
+            if row:
+                same_label = sum(
+                    item.title == row.title and Path(item.path).name == Path(row.path).name
+                    for item in rows.values()
+                )
+                summary.set(row.path if same_label > 1 else "")
+
+        def render_rows(*_args):
+            previous = rows.get(table.selection()[0]) if table.selection() else None
+            terms = query.get().casefold().split()
+            for key in table.get_children():
+                table.delete(key)
+            rows.clear()
+            for candidate in candidates:
+                name = Path(candidate.path).name
+                searchable = f"{candidate.title} {name}".casefold()
+                if not all(term in searchable for term in terms):
+                    continue
+                key = table.insert("", "end", values=(candidate.title, name))
+                rows[key] = candidate
+                if previous and (candidate.handle, candidate.pid, candidate.path) == (
+                    previous.handle, previous.pid, previous.path
+                ):
+                    table.selection_set(key)
+                    table.focus(key)
+                    table.see(key)
+            empty = "Không tìm thấy cửa sổ phù hợp." if candidates and terms else "Không có cửa sổ phù hợp."
+            summary.set("" if rows else self._tr(empty))
+            selection_changed()
+
+        def refresh():
+            candidates[:] = list_game_windows()
+            render_rows()
+
+        def select_first(_event):
+            keys = table.get_children()
+            if keys:
+                key = keys[0]
+                table.selection_set(key)
+                table.focus(key)
+                table.see(key)
+                table.focus_set()
+            return "break"
+
+        def finish(path):
+            nonlocal result
+            result = path
+            dialog.destroy()
+
+        def choose(_event=None):
+            selected = table.selection()
+            row = rows.get(selected[0]) if selected else None
+            if row is not None:
+                path = resolve_game_window(row)
+                if path:
+                    finish(path)
+                else:
+                    refresh()
+                    summary.set(self._tr("Cửa sổ đã thay đổi. Hãy chọn lại."))
+            return "break"
+
+        def browse():
+            path = filedialog.askopenfilename(
+                title=self._tr("Chọn tệp EXE của game"),
+                filetypes=[(self._tr("Tệp thực thi"), "*.exe")],
+                parent=dialog,
+            )
+            if path:
+                finish(path)
+
+        def double_click(event):
+            if table.identify_row(event.y) in table.selection():
+                return choose()
+            return None
+
+        ttk.Button(actions, text=self._tr("Làm mới"), command=refresh).grid(row=0, column=0, padx=(0, 6))
+        ttk.Button(actions, text=self._tr("Chọn tệp EXE"), command=browse).grid(row=0, column=1)
+        ttk.Button(actions, text=self._tr("Hủy"), command=dialog.destroy).grid(row=0, column=3, padx=(0, 6))
+        accept = ttk.Button(actions, text=self._tr("Chọn"), command=choose)
+        accept.grid(row=0, column=4)
+        query.trace_add("write", render_rows)
+        search.bind("<Down>", select_first)
+        table.bind("<<TreeviewSelect>>", selection_changed)
+        table.bind("<Return>", choose)
+        table.bind("<Double-Button-1>", double_click)
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        refresh()
+        dialog.wait_visibility()
+        dialog.grab_set()
+        search.focus_set()
+        self.root.wait_window(dialog)
+        return result
+
     def _is_target_foreground(self, foreground_path):
         return bool(self.game_path and normalize_game_path(foreground_path) == self.game_path)
 
@@ -2722,7 +2926,7 @@ class SkillController:
         if self.stopping or self.closing or self.choosing_game:
             return
         if not self.game_path:
-            self._showerror("Chưa chọn game", "Hãy chọn tệp EXE của game.", parent=self.root)
+            self._showerror("Chưa chọn game", "Hãy chọn cửa sổ hoặc tệp EXE của game.", parent=self.root)
             return
         if (self.held_skill_keys or self.pending_release_keys) and not self._release_held_skills():
             return
