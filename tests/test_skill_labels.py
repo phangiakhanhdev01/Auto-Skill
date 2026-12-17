@@ -82,6 +82,46 @@ class SkillLabelTests(unittest.TestCase):
                     for heading, control in zip(c.skill_header_labels, controls):
                         self.assertEqual(heading.winfo_rootx(), control.winfo_rootx())
 
+    def test_tabs_and_footer_utility_controls_stay_in_place(self):
+        c = self.controller
+        self.assertLessEqual(c.workspace.winfo_y(), 4)
+        action_edges = None
+        for tab in c.workspace.tabs():
+            with self.subTest(tab=tab):
+                c.workspace.select(tab)
+                previous_language = c.language
+                c.language_button.event_generate("<ButtonPress-1>", x=5, y=5)
+                c.language_button.event_generate("<ButtonRelease-1>", x=5, y=5)
+                self.assertNotEqual(c.language, previous_language)
+                c.status.set("Long status text. " * 20)
+                self.root.update()
+                self.assertEqual(
+                    c.language_button.button_text, "EN" if c.language == "vi" else "VI"
+                )
+                version = c.version_label
+                self.assertEqual(version.cget("text"), f"v{app.APP_VERSION}")
+                self.assertTrue(version.winfo_ismapped())
+                self.assertTrue(c.language_button.winfo_ismapped())
+                self.assertLess(version.winfo_rootx(), c.language_button.winfo_rootx())
+                right = c.language_button.winfo_rootx() + c.language_button.winfo_width()
+                self.assertEqual(right, self.root.winfo_rootx() + 480 - app.Rhea.WINDOW_SIDE_INSET)
+                edges = []
+                for button in (c.toggle_button, c.stop_button):
+                    y = button.winfo_rooty()
+                    self.assertAlmostEqual(
+                        y + button.winfo_height() / 2,
+                        c.language_button.winfo_rooty() + c.language_button.winfo_height() / 2,
+                        delta=1,
+                    )
+                    self.assertLess(
+                        button.winfo_rootx() + button.winfo_width(), version.winfo_rootx()
+                    )
+                    edges.append(y)
+                if action_edges is None:
+                    action_edges = edges
+                self.assertEqual(edges, action_edges)
+                self.assertLess(c.runtime_state_label.winfo_rooty(), edges[0])
+
     def test_cooldown_header_keeps_its_unit_on_one_line_at_default_width(self):
         c = self.controller
         for language in ("vi", "en"):

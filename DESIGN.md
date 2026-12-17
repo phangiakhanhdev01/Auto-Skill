@@ -14,7 +14,6 @@ Font mặc định là Segoe UI. Tk nhận cỡ chữ theo point (pt).
 | Nội dung, đề mục và tab | `BODY_FONT`, `SECTION_FONT`, `TAB_FONT` | 10 pt |
 | Tiêu đề hộp thoại | `DIALOG_TITLE_FONT` | 11 pt |
 | Tiêu đề trang Giới thiệu | `ABOUT_TITLE_FONT` | 14 pt |
-| Tên ứng dụng | `APP_TITLE_FONT` | 16 pt |
 
 ## Chiều cao điều khiển
 
@@ -29,12 +28,15 @@ vẫn đọc được khi tăng tỷ lệ hiển thị. Tab đang chọn và ch�
 
 ## Bề mặt
 
-Ba tab, phần đầu cửa sổ và trạng thái dùng chung nền `BACKGROUND`.
+Ba tab, chân cửa sổ và trạng thái dùng chung nền `BACKGROUND`.
 Dùng tiêu đề và khoảng cách để phân nhóm, không dùng thẻ nền lồng nhau.
 Giữ nền riêng cho điều khiển, tab đang chọn và hộp thoại.
 
 ## Căn lề điều khiển
 
-Màn hình chính dùng chung mép trái cho phần đầu, bảng kỹ năng, trạng thái
+Màn hình chính dùng chung mép trái cho bảng kỹ năng, trạng thái
 và hàng nút chính. Tiêu đề cột bám theo mép trái ô bên dưới. Ô chọn, ô nhập
 và nút Xóa trong cùng một hàng dùng cùng token chiều cao điều khiển.
+
+Tab nằm sát đầu vùng nội dung. Phiên bản và nút đổi ngôn ngữ căn phải
+trên cùng hàng với nút Dừng ngay, bên dưới thanh trạng thái.

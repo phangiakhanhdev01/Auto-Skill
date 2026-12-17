@@ -113,7 +113,6 @@ class Rhea:
     TAB_FONT = SECTION_FONT
     DIALOG_TITLE_FONT = (FONT_FAMILY, 11, "bold")
     ABOUT_TITLE_FONT = (FONT_FAMILY, 14, "bold")
-    APP_TITLE_FONT = (FONT_FAMILY, 16, "bold")
 
     CONTROL_HEIGHT = 24
     MAIN_ACTION_HEIGHT = 30
@@ -2014,43 +2013,11 @@ class SkillController:
         style.configure("Profile.TMenubutton", background=Rhea.FIELD)
 
     def _build_ui(self):
-        header = tk.Frame(self.root, bg=Rhea.BACKGROUND, padx=Rhea.WINDOW_SIDE_INSET, pady=6)
-        header.pack(fill="x")
-        title_row = tk.Frame(header, bg=Rhea.BACKGROUND)
-        title_row.pack(fill="x", pady=(1, 0))
-        tk.Label(
-            title_row,
-            text="Auto Skill",
-            bg=Rhea.BACKGROUND,
-            fg=Rhea.FOREGROUND,
-            font=Rhea.APP_TITLE_FONT,
-        ).pack(side="left", anchor="w")
-        self.language_button = RoundedButton(
-            title_row,
-            text="EN" if self.language == "vi" else "VI",
-            command=self.toggle_language,
-            bg=Rhea.SECONDARY,
-            fg=Rhea.FOREGROUND,
-            activebackground=Rhea.SECONDARY_HOVER,
-            activeforeground=Rhea.BRIGHT,
-            font=Rhea.CAPTION_STRONG_FONT,
-            padx=7,
-            pady=3,
-        )
-        self.language_button.pack(side="right", padx=(0, 8))
-        tk.Label(
-            title_row,
-            text=f"v{APP_VERSION}",
-            bg=Rhea.BACKGROUND,
-            fg=Rhea.SUBTLE_FOREGROUND,
-            font=Rhea.CAPTION_FONT,
-        ).pack(side="right", anchor="e", pady=(5, 0))
-
         # Reserve the actions first so a short window never hides Stop.
         footer = tk.Frame(self.root, bg=Rhea.BACKGROUND, padx=Rhea.WINDOW_SIDE_INSET, pady=4)
         footer.pack(side="bottom", fill="x")
         self.workspace = ttk.Notebook(self.root, style="Workspace.TNotebook", takefocus=True)
-        self.workspace.pack(fill="both", expand=True, padx=8, pady=(8, 0))
+        self.workspace.pack(fill="both", expand=True, padx=8, pady=(2, 0))
         self.workspace.enable_traversal()
         self.workspace_labels = {}
         self.workspace_pages = {}
@@ -2526,9 +2493,34 @@ class SkillController:
             main_action=True,
         )
 
+        utility_row = tk.Frame(button_row, bg=Rhea.BACKGROUND)
+        button_row.columnconfigure(2, weight=1)
+        self.language_button = RoundedButton(
+            utility_row,
+            text="EN" if self.language == "vi" else "VI",
+            command=self.toggle_language,
+            bg=Rhea.SECONDARY,
+            fg=Rhea.FOREGROUND,
+            activebackground=Rhea.SECONDARY_HOVER,
+            activeforeground=Rhea.BRIGHT,
+            font=Rhea.CAPTION_STRONG_FONT,
+            padx=7,
+            pady=3,
+        )
+        self.language_button.pack(side="right")
+        self.version_label = tk.Label(
+            utility_row,
+            text=f"v{APP_VERSION}",
+            bg=Rhea.BACKGROUND,
+            fg=Rhea.SUBTLE_FOREGROUND,
+            font=Rhea.CAPTION_FONT,
+        )
+        self.version_label.pack(side="right", padx=(0, 8))
+
         def layout_actions(_event=None):
             width = max(self.toggle_button.winfo_reqwidth(), self.stop_button.winfo_reqwidth())
-            side_by_side = button_row.winfo_width() >= 2 * width + 14
+            utility_width = utility_row.winfo_reqwidth()
+            side_by_side = button_row.winfo_width() >= 2 * width + 14 + 8 + utility_width
             layout = (side_by_side, width)
             if getattr(button_row, "_action_layout", None) == layout:
                 return
@@ -2545,7 +2537,16 @@ class SkillController:
                 pady=(0 if side_by_side else 4, 0),
             )
 
+            utility_row.grid(
+                row=0 if side_by_side else 1,
+                column=2,
+                sticky="e",
+                padx=(8, 0),
+                pady=(0 if side_by_side else 4, 0),
+            )
+
         button_row.bind("<Configure>", layout_actions)
+        utility_row.bind("<Configure>", layout_actions, add="+")
         self.toggle_button.bind("<Configure>", layout_actions, add="+")
         self.stop_button.bind("<Configure>", layout_actions, add="+")
         self._layout_main_actions = layout_actions
