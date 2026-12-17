@@ -3132,7 +3132,7 @@ class SkillController:
             # Reserve space for either language, without a measurement loop when translated.
             headings = (label, ENGLISH_TEXT.get(label, label))
             if index == 4:
-                # The cooldown unit may wrap; keep the editable value on the same row.
+                # The heading can extend over the unlabelled remove column.
                 headings = tuple(word for heading in headings for word in heading.split())
             column_widths[index] = max(
                 column_widths[index],
@@ -3199,7 +3199,9 @@ class SkillController:
         for index, label in enumerate(self.skill_header_labels):
             control = self.skill_row_controls[index][0]
             x = control.winfo_rootx() - header_x
-            column_width = self.skill_rows_frame.grid_bbox(index, 0)[2]
+            # The last heading can share space with the unlabelled remove column.
+            last_column = index + int(index == len(self.skill_header_labels) - 1)
+            column_width = self.skill_rows_frame.grid_bbox(index, 0, last_column, 0)[2]
             width = max(1, control.winfo_width(), column_width - 2)
             label.configure(wraplength=width, anchor="w")
             header_height = max(header_height, label.winfo_reqheight())

@@ -55,6 +55,24 @@ class SkillLabelTests(unittest.TestCase):
                             self.assertEqual(combo.grid_info()["row"], row)
                             self.assertEqual(combo.xview(), (0.0, 1.0))
 
+    def test_cooldown_header_keeps_its_unit_on_one_line_at_default_width(self):
+        c = self.controller
+        for language in ("vi", "en"):
+            with self.subTest(language=language):
+                if c.language != language:
+                    c.toggle_language()
+                self.root.update()
+                header = c.skill_header_labels[-1]
+                self.assertFalse(c.skill_compact_layout)
+                self.assertTrue(header.winfo_ismapped())
+                self.assertTrue(header.cget("text").endswith("(s)"))
+                self.assertGreaterEqual(
+                    int(header.cget("wraplength")), c.skill_header_font.measure(header.cget("text"))
+                )
+                self.assertLessEqual(
+                    header.winfo_x() + header.winfo_width(), c.skill_header_frame.winfo_width()
+                )
+
     def test_long_list_preserves_one_line_rows_with_scrollbar_and_three_digit_numbers(self):
         controller = self.controller
         controller._apply_profile_data(
