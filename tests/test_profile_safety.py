@@ -135,6 +135,9 @@ class ProfileSafetyTests(unittest.TestCase):
             {"cooldowns": []},
             {"skills": [{}]},
             {"skills": [{"key": "4"}, {}]},
+            {"enabled": [True]},
+            {"cooldowns": [1]},
+            {"skill_keys": ["4", None]},
         ):
             with self.subTest(rows=rows):
                 settings = {"active_profile": "Boss", **rows}
@@ -143,6 +146,16 @@ class ProfileSafetyTests(unittest.TestCase):
                 self.assert_profile(controller, "Boss", "2", 2345)
                 self.assertEqual(len(controller.skill_keys), 1)
                 self.assertFalse(controller._profile_has_unsaved_changes())
+
+    def test_first_run_without_preset_still_loads_partial_legacy_settings(self):
+        settings = {"enabled": [False], "cooldowns": [1]}
+        self.settings_path.write_text(json.dumps(settings), encoding="utf-8")
+        controller = self.open_controller()
+
+        self.assertEqual(len(controller.skill_keys), app.DEFAULT_SKILL_COUNT)
+        self.assertEqual(controller.skill_keys[0].get(), "1")
+        self.assertFalse(controller.enabled[0].get())
+        self.assertEqual(float(controller.cooldowns[0].get()), 1)
 
     def test_valid_disabled_skill_draft_is_not_replaced_by_saved_preset(self):
         self.write_profiles(active="Boss")

@@ -1586,13 +1586,9 @@ class SkillController:
                 for field in ("enabled", "skill_keys", "cooldowns")
                 if isinstance(values := draft.get(field), list)
             }
-            if (
-                any(known_key(key) for key in legacy.get("skill_keys", ()))
-                or any(isinstance(enabled, bool) for enabled in legacy.get("enabled", ()))
-                or any(
-                    cls._parse_cooldown(value) is not None for value in legacy.get("cooldowns", ())
-                )
-            ):
+            # Without a complete key list, the legacy loader would invent bindings.
+            legacy_keys = legacy.get("skill_keys")
+            if legacy_keys and all(known_key(key) for key in legacy_keys):
                 merged["skills"] = cls._load_skill_configs(legacy, preserve_invalid_cooldowns=True)
         for field in ("interval", "key_gap"):
             value = draft.get(field)
