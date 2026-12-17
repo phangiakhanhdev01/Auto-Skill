@@ -1947,6 +1947,8 @@ class SchedulerTests(unittest.TestCase):
         controller.registered_hotkeys = [app.HOTKEY_STOP]
         controller.hotkey_apply_pending = False
         controller.hotkey_worker_failed = threading.Event()
+        controller._stop_alias_masks = frozenset()
+        controller._stop_alias_epochs = []
         controller.hotkey_notice = None
         controller.running = True
         controller._status_source = ("", {})

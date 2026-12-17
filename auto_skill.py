@@ -12,6 +12,7 @@ import time
 import tkinter as tk
 import tkinter.font as tkfont
 import webbrowser
+from collections import deque
 from ctypes import wintypes
 from pathlib import Path
 from tkinter import filedialog, ttk
@@ -31,7 +32,7 @@ MOD_CONTROL = 0x0002
 MOD_SHIFT = 0x0004
 MOD_WIN = 0x0008
 HOTKEY_POLL_MS = 40
-HELD_MODIFIER_POLL_MS = 15
+HOTKEY_STOP_ALIAS = 0x100
 HOTKEY_TOGGLE = 1
 HOTKEY_STOP = 2
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -350,9 +351,13 @@ ENGLISH_TEXT = {
     "tổ hợp này đang được ứng dụng khác sử dụng": "this shortcut is already in use by another application",
     "Windows báo lỗi {code}: {error}": "Windows error {code}: {error}",
     "Phím tắt bị trùng": "Duplicate hotkeys",
-    "Không thể giữ phím Dừng ngay": "Cannot hold the Emergency Stop key",
-    "Chọn phím khác hoặc dùng chế độ Bấm để phím Dừng ngay không bị giữ.": (
-        "Choose another key or use Tap mode so the Emergency Stop key is not held down."
+    "Phím này dành cho Dừng ngay": "This key is reserved for Emergency Stop",
+    "Chọn phím kỹ năng khác hoặc đổi phím Dừng ngay trong Cài đặt.": (
+        "Choose another skill key or change the Emergency Stop shortcut in Settings."
+    ),
+    "Chưa thể bắt đầu: không đăng ký được phím Dừng ngay khi giữ phím bổ trợ. Hãy đổi phím Dừng ngay hoặc bỏ phím bổ trợ khỏi ô kỹ năng.": (
+        "Start is locked: Emergency Stop could not be registered with a skill modifier. "
+        "Change the Emergency Stop shortcut or remove the modifier skill."
     ),
     "Hai hành động cần dùng các tổ hợp phím khác nhau.": "The two actions must use different shortcuts.",
     "Đang áp dụng phím tắt...": "Applying hotkeys...",
@@ -466,7 +471,7 @@ HOTKEY_MODIFIER_VKS = {
     MOD_SHIFT: (0xA0, 0xA1),
     MOD_WIN: (0x5B, 0x5C),
 }
-KEYBOARD_MODIFIER_VKS = frozenset(vk for group in HOTKEY_MODIFIER_VKS.values() for vk in group)
+MODIFIER_BY_VK = {vk: mask for mask, sides in HOTKEY_MODIFIER_VKS.items() for vk in sides}
 HOTKEY_KEYS = {f"F{number}": 0x6F + number for number in range(1, 13)}
 KEY_OPTIONS = tuple(HOTKEY_KEYS)
 MODIFIER_OPTIONS = tuple(HOTKEY_MODIFIERS)
@@ -675,8 +680,6 @@ user32.PeekMessageW.argtypes = [
     wintypes.UINT,
 ]
 user32.PeekMessageW.restype = wintypes.BOOL
-user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
-user32.GetAsyncKeyState.restype = ctypes.c_short
 user32.GetForegroundWindow.restype = wintypes.HWND
 user32.GetCursorPos.argtypes = [ctypes.POINTER(POINT)]
 user32.GetCursorPos.restype = wintypes.BOOL
@@ -703,6 +706,7 @@ user32.VkKeyScanW.argtypes = [wintypes.WCHAR]
 user32.VkKeyScanW.restype = ctypes.c_short
 user32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
 user32.MapVirtualKeyW.restype = wintypes.UINT
+kernel32.GetTickCount.restype = wintypes.DWORD
 kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 kernel32.OpenProcess.restype = wintypes.HANDLE
 kernel32.QueryFullProcessImageNameW.argtypes = [
@@ -1139,6 +1143,8 @@ class SkillController:
         self.registered_hotkeys = []
         self.hotkey_apply_pending = False
         self.hotkey_worker_failed = threading.Event()
+        self._stop_alias_masks = frozenset()
+        self._stop_alias_epochs = deque(maxlen=128)
         self.hotkey_notice = None
         self.hotkey_events = queue.Queue()
         self.hotkey_commands = queue.Queue()
@@ -3710,6 +3716,7 @@ class SkillController:
 
     def _hotkey_worker(self, initial_specs):
         registered = []
+        aliases = set()
         current_specs = initial_specs.copy()
         try:
             registered, failure = self._register_hotkey_specs(initial_specs)
@@ -3723,7 +3730,13 @@ class SkillController:
             while not self.hotkey_stop_event.is_set():
                 while user32.PeekMessageW(ctypes.byref(message), None, 0, 0, PM_REMOVE):
                     if message.message == WM_HOTKEY:
-                        self.hotkey_events.put(("hotkey", int(message.wParam)))
+                        hotkey_id = int(message.wParam)
+                        if hotkey_id in aliases:
+                            self.hotkey_events.put(
+                                ("stop_alias", hotkey_id - HOTKEY_STOP_ALIAS, int(message.time))
+                            )
+                        elif hotkey_id in (HOTKEY_TOGGLE, HOTKEY_STOP):
+                            self.hotkey_events.put(("hotkey", hotkey_id))
 
                 try:
                     command, requested_specs = self.hotkey_commands.get_nowait()
@@ -3731,6 +3744,29 @@ class SkillController:
                     self.hotkey_stop_event.wait(0.01)
                     continue
 
+                if command == "stop_aliases":
+                    masks, stop_vk, result, ready = requested_specs
+                    for hotkey_id in aliases:
+                        user32.UnregisterHotKey(None, hotkey_id)
+                    aliases.clear()
+                    try:
+                        for mask in sorted(masks):
+                            hotkey_id = HOTKEY_STOP_ALIAS + mask
+                            if not user32.RegisterHotKey(
+                                None, hotkey_id, mask | MOD_NOREPEAT, stop_vk
+                            ):
+                                break
+                            aliases.add(hotkey_id)
+                        if len(aliases) == len(masks):
+                            result.append(True)
+                        else:
+                            for hotkey_id in aliases:
+                                user32.UnregisterHotKey(None, hotkey_id)
+                            aliases.clear()
+                    finally:
+                        if ready is not None:
+                            ready.set()
+                    continue
                 if command != "apply":
                     continue
 
@@ -3766,7 +3802,7 @@ class SkillController:
             if not self.hotkey_stop_event.is_set():
                 self.hotkey_worker_failed.set()
                 self.hotkey_events.put(("worker_lost",))
-            for hotkey_id in registered:
+            for hotkey_id in (*registered, *aliases):
                 user32.UnregisterHotKey(None, hotkey_id)
 
     def _set_registration_error(self, hotkey_id, error_code, specs=None):
@@ -3844,56 +3880,86 @@ class SkillController:
         self.hotkey_commands.put(("apply", requested_specs.copy()))
         return True
 
-    def _engine_modifier_vks(self):
-        if not self.running or not self._stop_hotkey_ready():
-            return set()
-        owned = set(self.held_skill_keys.values()) | set(self.pending_release_keys.values())
-        return KEYBOARD_MODIFIER_VKS.intersection(KEY_BINDINGS[key][1] for key in owned)
+    def _stop_aliases_for(self, enabled_slots):
+        base = HOTKEY_MODIFIERS[self.hotkey_specs[HOTKEY_STOP][0]]
+        masks = {base}
+        for slot in enabled_slots:
+            key = self._canonical_text(self.skill_keys[slot].get())
+            modifier = MODIFIER_BY_VK.get(KEY_BINDINGS.get(key, (None, None))[1], 0)
+            if modifier:
+                masks |= {mask | modifier for mask in masks}
+        return masks - {base}
 
-    def _stop_chord_with_owned_modifier(self, owned):
-        if not owned:
+    def _reserve_stop_aliases(self, masks):
+        if not masks:
+            return True
+        stop_key = self.hotkey_specs[HOTKEY_STOP][1]
+        toggle_modifier, toggle_key = self.hotkey_specs[HOTKEY_TOGGLE]
+        if stop_key == toggle_key and HOTKEY_MODIFIERS[toggle_modifier] in masks:
             return False
-        modifier, stop_key = self.hotkey_specs[HOTKEY_STOP]
         stop_vk = HOTKEY_KEYS[stop_key]
-        required = HOTKEY_MODIFIERS[modifier]
-
-        def down(vk):
-            # The low bit is shared with other applications and is not reliable.
-            return bool(user32.GetAsyncKeyState(vk) & 0x8000)
-
-        if not down(stop_vk):
+        ready = threading.Event()
+        result = []
+        self.hotkey_commands.put(("stop_aliases", (masks, stop_vk, result, ready)))
+        # The native worker owns RegisterHotKey and pumps messages every 10 ms.
+        # Bound preflight and refuse to emit any input unless all variants succeed.
+        if not ready.wait(0.2) or not result:
+            self.hotkey_commands.put(("stop_aliases", ((), 0, [], None)))
             return False
-        owned_extra = False
-        for mask, sides in HOTKEY_MODIFIER_VKS.items():
-            pressed = {vk for vk in sides if down(vk)}
-            if required & mask:
-                if not pressed:
-                    return False
-            elif pressed:
-                if pressed - owned:
-                    return False
-                owned_extra = True
-        # Normal chords continue to be handled by RegisterHotKey.
-        return owned_extra and down(stop_vk)
+        self._stop_alias_masks = frozenset(masks)
+        self._stop_alias_epochs.clear()
+        self._note_stop_alias_ownership()
+        return True
+
+    def _clear_stop_aliases(self):
+        if self._stop_alias_masks:
+            self._stop_alias_masks = frozenset()
+            self._stop_alias_epochs.clear()
+            self.hotkey_commands.put(("stop_aliases", ((), 0, [], None)))
+
+    def _note_stop_alias_ownership(self):
+        if not self._stop_alias_masks:
+            return
+        owned = 0
+        for key in set(self.held_skill_keys.values()) | set(self.pending_release_keys.values()):
+            owned |= MODIFIER_BY_VK.get(KEY_BINDINGS[key][1], 0)
+        if not self._stop_alias_epochs or self._stop_alias_epochs[-1][1] != owned:
+            self._stop_alias_epochs.append((int(kernel32.GetTickCount()), owned))
+
+    def _stop_alias_matches(self, mask, time_ms):
+        if not self.running or mask not in self._stop_alias_masks:
+            return False
+        required = HOTKEY_MODIFIERS[self.hotkey_specs[HOTKEY_STOP][0]]
+        extra = mask & ~required
+        # MSG.time and GetTickCount use the same 32-bit millisecond clock.
+        # A queued edge can be valid even if Tk wakes after a Tap released its key.
+        # Win32 reports modifier groups, not which physical side generated them.
+        for started, owned in reversed(self._stop_alias_epochs):
+            if (time_ms - started) & 0xFFFFFFFF < 0x80000000:
+                return bool(extra) and extra & owned == extra
+        return False
 
     def _poll_hotkeys(self):
-        fallback_stop = self._stop_chord_with_owned_modifier(self._engine_modifier_vks())
-        if fallback_stop:
-            # Do not let a Toggle already in the queue restart after an emergency stop.
-            self.stop()
+        events = []
         while True:
             try:
-                event = self.hotkey_events.get_nowait()
+                events.append(self.hotkey_events.get_nowait())
             except queue.Empty:
                 break
 
+        emergency = any(
+            (event[0] == "hotkey" and event[1] == HOTKEY_STOP)
+            or (event[0] == "stop_alias" and self._stop_alias_matches(*event[1:]))
+            for event in events
+        )
+        if emergency:
+            self.stop()
+
+        for event in events:
             event_type = event[0]
             if event_type == "hotkey" and event[1] == HOTKEY_TOGGLE:
-                if not fallback_stop:
+                if not emergency:
                     self.toggle()
-            elif event_type == "hotkey" and event[1] == HOTKEY_STOP:
-                if not fallback_stop:
-                    self.stop()
 
             elif event_type == "registered":
                 self._sync_hotkey_registration(event[1])
@@ -3946,8 +4012,7 @@ class SkillController:
                 else:
                     self._set_registration_error(*failure, requested_specs)
 
-        poll_delay = HELD_MODIFIER_POLL_MS if self._engine_modifier_vks() else HOTKEY_POLL_MS
-        self.root.after(poll_delay, self._poll_hotkeys)
+        self.root.after(HOTKEY_POLL_MS, self._poll_hotkeys)
 
     def toggle(self):
         if self.running:
@@ -4484,14 +4549,11 @@ class SkillController:
         stop_key = self.hotkey_specs[HOTKEY_STOP][1]
         cooldown_values = [0.0 for _ in self.enabled]
         for index in enabled_slots:
-            if (
-                self._canonical_text(self.skill_keys[index].get()) == stop_key
-                and self._canonical_text(self.skill_modes[index].get()) == "Giữ"
-            ):
+            if self._canonical_text(self.skill_keys[index].get()) == stop_key:
                 self._show_field_error(
                     self.skill_key_combos[index],
-                    "Không thể giữ phím Dừng ngay",
-                    "Chọn phím khác hoặc dùng chế độ Bấm để phím Dừng ngay không bị giữ.",
+                    "Phím này dành cho Dừng ngay",
+                    "Chọn phím kỹ năng khác hoặc đổi phím Dừng ngay trong Cài đặt.",
                     slot=index,
                 )
                 return
@@ -4499,6 +4561,13 @@ class SkillController:
             if cooldown is None:
                 return
             cooldown_values[index] = cooldown
+
+        if not self._reserve_stop_aliases(self._stop_aliases_for(enabled_slots)):
+            self._set_status(
+                "Chưa thể bắt đầu: không đăng ký được phím Dừng ngay khi giữ phím bổ trợ. "
+                "Hãy đổi phím Dừng ngay hoặc bỏ phím bổ trợ khỏi ô kỹ năng."
+            )
+            return
 
         # Pause/resume keeps deadlines, but a replacement skill must not inherit one.
         for index in enabled_slots:
@@ -4537,6 +4606,7 @@ class SkillController:
         self.stopping = True
         try:
             self.running = False
+            self._clear_stop_aliases()
             if self.release_after_id is not None:
                 self.root.after_cancel(self.release_after_id)
                 self.release_after_id = None
@@ -4575,6 +4645,7 @@ class SkillController:
                     self.skill_next_press_at[slot] = 0.0
         self.held_skill_keys.clear()
         self.pending_release_keys = unreleased_skills
+        self._note_stop_alias_ownership()
         if unreleased_skills:
             self._set_runtime_state("releasing")
         elif not self.running:
@@ -4601,6 +4672,7 @@ class SkillController:
             except (OSError, ValueError):
                 continue
             self.pending_release_keys.pop(slot, None)
+            self._note_stop_alias_ownership()
             if slot < len(self.skill_next_press_at):
                 self.skill_next_press_at[slot] = 0.0
         return not self.pending_release_keys
@@ -4746,10 +4818,12 @@ class SkillController:
             try:
                 press_key(key)
                 self.held_skill_keys[slot] = key
+                self._note_stop_alias_ownership()
                 if not hold:
                     time.sleep(KEY_PRESS_HOLD_SECONDS)
                     release_key(key)
                     self.held_skill_keys.pop(slot, None)
+                    self._note_stop_alias_ownership()
             except (OSError, ValueError) as error:
                 if slot in self.held_skill_keys:
                     self.last_dispatch_at = time.monotonic()
