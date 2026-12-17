@@ -29,6 +29,9 @@ MOD_NOREPEAT = 0x4000
 MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
 MOD_SHIFT = 0x0004
+MOD_WIN = 0x0008
+HOTKEY_POLL_MS = 40
+HELD_MODIFIER_POLL_MS = 15
 HOTKEY_TOGGLE = 1
 HOTKEY_STOP = 2
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -347,6 +350,10 @@ ENGLISH_TEXT = {
     "tổ hợp này đang được ứng dụng khác sử dụng": "this shortcut is already in use by another application",
     "Windows báo lỗi {code}: {error}": "Windows error {code}: {error}",
     "Phím tắt bị trùng": "Duplicate hotkeys",
+    "Không thể giữ phím Dừng ngay": "Cannot hold the Emergency Stop key",
+    "Chọn phím khác hoặc dùng chế độ Bấm để phím Dừng ngay không bị giữ.": (
+        "Choose another key or use Tap mode so the Emergency Stop key is not held down."
+    ),
     "Hai hành động cần dùng các tổ hợp phím khác nhau.": "The two actions must use different shortcuts.",
     "Đang áp dụng phím tắt...": "Applying hotkeys...",
     "Đã đăng ký phím tắt: {labels}": "Registered hotkeys: {labels}",
@@ -452,6 +459,14 @@ HOTKEY_MODIFIERS = {
     "Ctrl+Shift": MOD_CONTROL | MOD_SHIFT,
     "Alt+Shift": MOD_ALT | MOD_SHIFT,
 }
+# Side-specific VKs distinguish a modifier held by AutoSkill from its other, user-held side.
+HOTKEY_MODIFIER_VKS = {
+    MOD_CONTROL: (0xA2, 0xA3),
+    MOD_ALT: (0xA4, 0xA5),
+    MOD_SHIFT: (0xA0, 0xA1),
+    MOD_WIN: (0x5B, 0x5C),
+}
+KEYBOARD_MODIFIER_VKS = frozenset(vk for group in HOTKEY_MODIFIER_VKS.values() for vk in group)
 HOTKEY_KEYS = {f"F{number}": 0x6F + number for number in range(1, 13)}
 KEY_OPTIONS = tuple(HOTKEY_KEYS)
 MODIFIER_OPTIONS = tuple(HOTKEY_MODIFIERS)
@@ -660,6 +675,8 @@ user32.PeekMessageW.argtypes = [
     wintypes.UINT,
 ]
 user32.PeekMessageW.restype = wintypes.BOOL
+user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+user32.GetAsyncKeyState.restype = ctypes.c_short
 user32.GetForegroundWindow.restype = wintypes.HWND
 user32.GetCursorPos.argtypes = [ctypes.POINTER(POINT)]
 user32.GetCursorPos.restype = wintypes.BOOL
@@ -3827,7 +3844,43 @@ class SkillController:
         self.hotkey_commands.put(("apply", requested_specs.copy()))
         return True
 
+    def _engine_modifier_vks(self):
+        if not self.running or not self._stop_hotkey_ready():
+            return set()
+        owned = set(self.held_skill_keys.values()) | set(self.pending_release_keys.values())
+        return KEYBOARD_MODIFIER_VKS.intersection(KEY_BINDINGS[key][1] for key in owned)
+
+    def _stop_chord_with_owned_modifier(self, owned):
+        if not owned:
+            return False
+        modifier, stop_key = self.hotkey_specs[HOTKEY_STOP]
+        stop_vk = HOTKEY_KEYS[stop_key]
+        required = HOTKEY_MODIFIERS[modifier]
+
+        def down(vk):
+            # The low bit is shared with other applications and is not reliable.
+            return bool(user32.GetAsyncKeyState(vk) & 0x8000)
+
+        if not down(stop_vk):
+            return False
+        owned_extra = False
+        for mask, sides in HOTKEY_MODIFIER_VKS.items():
+            pressed = {vk for vk in sides if down(vk)}
+            if required & mask:
+                if not pressed:
+                    return False
+            elif pressed:
+                if pressed - owned:
+                    return False
+                owned_extra = True
+        # Normal chords continue to be handled by RegisterHotKey.
+        return owned_extra and down(stop_vk)
+
     def _poll_hotkeys(self):
+        fallback_stop = self._stop_chord_with_owned_modifier(self._engine_modifier_vks())
+        if fallback_stop:
+            # Do not let a Toggle already in the queue restart after an emergency stop.
+            self.stop()
         while True:
             try:
                 event = self.hotkey_events.get_nowait()
@@ -3836,9 +3889,11 @@ class SkillController:
 
             event_type = event[0]
             if event_type == "hotkey" and event[1] == HOTKEY_TOGGLE:
-                self.toggle()
+                if not fallback_stop:
+                    self.toggle()
             elif event_type == "hotkey" and event[1] == HOTKEY_STOP:
-                self.stop()
+                if not fallback_stop:
+                    self.stop()
 
             elif event_type == "registered":
                 self._sync_hotkey_registration(event[1])
@@ -3891,7 +3946,8 @@ class SkillController:
                 else:
                     self._set_registration_error(*failure, requested_specs)
 
-        self.root.after(40, self._poll_hotkeys)
+        poll_delay = HELD_MODIFIER_POLL_MS if self._engine_modifier_vks() else HOTKEY_POLL_MS
+        self.root.after(poll_delay, self._poll_hotkeys)
 
     def toggle(self):
         if self.running:
@@ -4425,8 +4481,20 @@ class SkillController:
         if not self._validate_skill_selection(enabled_slots):
             return
 
+        stop_key = self.hotkey_specs[HOTKEY_STOP][1]
         cooldown_values = [0.0 for _ in self.enabled]
         for index in enabled_slots:
+            if (
+                self._canonical_text(self.skill_keys[index].get()) == stop_key
+                and self._canonical_text(self.skill_modes[index].get()) == "Giữ"
+            ):
+                self._show_field_error(
+                    self.skill_key_combos[index],
+                    "Không thể giữ phím Dừng ngay",
+                    "Chọn phím khác hoặc dùng chế độ Bấm để phím Dừng ngay không bị giữ.",
+                    slot=index,
+                )
+                return
             cooldown = self._read_cooldown(index)
             if cooldown is None:
                 return

@@ -141,6 +141,102 @@ class RuntimeSafetyTests(unittest.TestCase):
             tick.assert_called_once()
             self.assertTrue(c.running)
 
+    def test_configured_stop_releases_a_held_engine_modifier_even_in_a_modal(self):
+        c = self.controller
+        c.registered_hotkeys = list(c.hotkey_specs)
+        fixtures = (
+            ("Ctrl+Alt", "Shift trái", (0xA2, 0xA4, 0xA0)),
+            ("Ctrl+Alt", "Windows phải", (0xA3, 0xA5, 0x5C)),
+            ("Alt+Shift", "Ctrl phải", (0xA4, 0xA0, 0xA3)),
+            ("Ctrl+Shift", "Alt trái", (0xA2, 0xA1, 0xA4)),
+        )
+        for modifier, held, down_keys in fixtures:
+            with self.subTest(held=held):
+                c.hotkey_specs[app.HOTKEY_STOP] = (modifier, "F7")
+                c.running = True
+                # Shift/Win first case was observed natively: Windows sends no WM_HOTKEY.
+                c.held_skill_keys[0] = held
+                c._modal_depth = 1
+                key_states = {vk: -32768 for vk in (*down_keys, 0x76)}
+                with (
+                    patch.object(
+                        app.user32, "GetAsyncKeyState", side_effect=lambda vk: key_states.get(vk, 0)
+                    ),
+                    patch.object(app, "release_key") as release,
+                    patch.object(self.root, "after"),
+                ):
+                    c._poll_hotkeys()
+                self.assertFalse(c.running)
+                release.assert_called_once_with(held)
+                self.assertFalse(c.held_skill_keys)
+
+    def test_stop_fallback_is_scoped_to_engine_modifier_and_current_real_chord(self):
+        c = self.controller
+        c.registered_hotkeys = list(c.hotkey_specs)
+        c.running = True
+        cases = (
+            ("no owned modifier", {}, {0xA2, 0xA4, 0xA0, 0x76}),
+            ("wrong F key", {0: "Shift trái"}, {0xA2, 0xA4, 0xA0, 0x75}),
+            ("required Alt missing", {0: "Shift trái"}, {0xA2, 0xA0, 0x76}),
+            (
+                "other Shift side is physically down",
+                {0: "Shift trái"},
+                {0xA2, 0xA4, 0xA0, 0xA1, 0x76},
+            ),
+            ("unrelated Win is physically down", {0: "Shift trái"}, {0xA2, 0xA4, 0xA0, 0x5B, 0x76}),
+            ("low-bit F7 only", {0: "Shift trái"}, {0xA2, 0xA4, 0xA0}),
+        )
+        for case, held, down_keys in cases:
+            with self.subTest(case=case):
+                c.held_skill_keys = held
+                key_states = {vk: -32768 for vk in down_keys}
+                key_states.setdefault(0x76, 1)
+                with (
+                    patch.object(
+                        app.user32, "GetAsyncKeyState", side_effect=lambda vk: key_states.get(vk, 0)
+                    ) as get_state,
+                    patch.object(app, "release_key") as release,
+                    patch.object(self.root, "after"),
+                ):
+                    c._poll_hotkeys()
+                self.assertTrue(c.running)
+                release.assert_not_called()
+                if not held:
+                    get_state.assert_not_called()
+
+    def test_stop_fallback_releases_pending_modifier_and_does_not_replay_toggle(self):
+        c = self.controller
+        c.registered_hotkeys = list(c.hotkey_specs)
+        c.running = True
+        c.pending_release_keys[0] = "Shift trái"
+        c.hotkey_events.put(("hotkey", app.HOTKEY_TOGGLE))
+        with (
+            patch.object(
+                app.user32,
+                "GetAsyncKeyState",
+                side_effect=lambda vk: -32768 if vk in {0xA2, 0xA4, 0xA0, 0x76} else 0,
+            ),
+            patch.object(app, "release_key") as release,
+            patch.object(c, "toggle") as toggle,
+            patch.object(self.root, "after"),
+        ):
+            c._poll_hotkeys()
+        toggle.assert_not_called()
+        release.assert_called_once_with("Shift trái")
+        self.assertFalse(c.running)
+        self.assertFalse(c.pending_release_keys)
+
+    def test_hold_may_not_own_the_configured_emergency_stop_function_key(self):
+        c = self.controller
+        c.registered_hotkeys = list(c.hotkey_specs)
+        c.skill_keys[0].set("F7")
+        c.skill_modes[0].set("Giữ")
+        with patch.object(c, "_tick") as tick, patch.object(c, "_show_field_error") as error:
+            c.start()
+        error.assert_called_once()
+        tick.assert_not_called()
+        self.assertFalse(c.running)
+
     def test_queued_dispatch_waits_while_previous_key_release_is_unresolved(self):
         c = self.controller
         c.running = True

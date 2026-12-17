@@ -2107,7 +2107,10 @@ class SchedulerTests(unittest.TestCase):
         controller.key_gap = Mock(get=Mock(return_value="80"))
         controller.skill_keys = [Mock(get=Mock(return_value="1"))]
         controller.cooldowns = [Mock(get=Mock(return_value="0"))]
-        controller.hotkey_specs = {app.HOTKEY_TOGGLE: ("Ctrl+Alt", "F6")}
+        controller.hotkey_specs = {
+            app.HOTKEY_TOGGLE: ("Ctrl+Alt", "F6"),
+            app.HOTKEY_STOP: ("Ctrl+Alt", "F7"),
+        }
         controller.toggle_button = Mock()
         controller._set_run_configuration_locked = Mock()
         controller._settings_save_failure = None
@@ -2220,7 +2223,10 @@ class SchedulerTests(unittest.TestCase):
         controller.dispatch_after_id = "dispatch"
         controller.release_after_id = None
         controller._set_run_configuration_locked = Mock()
-        controller.hotkey_specs = {app.HOTKEY_TOGGLE: ("Ctrl+Alt", "F6")}
+        controller.hotkey_specs = {
+            app.HOTKEY_TOGGLE: ("Ctrl+Alt", "F6"),
+            app.HOTKEY_STOP: ("Ctrl+Alt", "F7"),
+        }
         controller.toggle_button = Mock()
         controller._showerror = Mock()
 
