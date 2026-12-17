@@ -1796,6 +1796,7 @@ class SkillController:
             darkcolor=Rhea.BACKGROUND,
             tabmargins=(0, 0, 0, 0),
         )
+        tab_padding = (14, 2, 14, 3)
         style.configure(
             "Workspace.TNotebook.Tab",
             background=Rhea.BACKGROUND,
@@ -1805,13 +1806,13 @@ class SkillController:
             darkcolor=Rhea.BACKGROUND,
             focuscolor=Rhea.FOCUS,
             font=("Segoe UI", 10, "bold"),
-            padding=(14, 6),
+            padding=tab_padding,
         )
         tab_backgrounds = [("selected", Rhea.SELECTED_TAB), ("active", Rhea.SECONDARY_HOVER)]
         tab_edges = [("focus", Rhea.FOCUS), *tab_backgrounds]
         style.map(
             "Workspace.TNotebook.Tab",
-            padding=[("selected", (14, 6)), ("!selected", (14, 6))],
+            padding=[("selected", tab_padding), ("!selected", tab_padding)],
             background=tab_backgrounds,
             foreground=[("selected", Rhea.BRIGHT), ("active", Rhea.FOREGROUND)],
             bordercolor=tab_edges,
