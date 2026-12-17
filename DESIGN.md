@@ -1,0 +1,28 @@
+# Design token AutoSkill
+
+`Rhea` trong `auto_skill.py` là nguồn chính cho màu, kiểu chữ
+và kích thước các điều khiển. Thay đổi ở đó thay vì gán lại trong từng màn hình.
+
+## Kiểu chữ
+
+Font mặc định là Segoe UI. Tk nhận cỡ chữ theo point (pt).
+
+| Vai trò | Token | Cỡ chữ |
+| --- | --- | ---: |
+| Chú thích, tiêu đề cột | `CAPTION_FONT`, `CAPTION_STRONG_FONT` | 8 pt |
+| Điều khiển, nhãn nhỏ | `CONTROL_FONT`, `CONTROL_STRONG_FONT` | 9 pt |
+| Nội dung, đề mục và tab | `BODY_FONT`, `SECTION_FONT`, `TAB_FONT` | 10 pt |
+| Tiêu đề hộp thoại | `DIALOG_TITLE_FONT` | 11 pt |
+| Tiêu đề trang Giới thiệu | `ABOUT_TITLE_FONT` | 14 pt |
+| Tên ứng dụng | `APP_TITLE_FONT` | 16 pt |
+
+## Chiều cao điều khiển
+
+| Điều khiển | Token | Mốc ở 96 DPI |
+| --- | --- | ---: |
+| Điều khiển thông thường | `CONTROL_HEIGHT` | 24 px |
+| Tab | `TAB_HEIGHT` | 26 px |
+| Bắt đầu và Dừng ngay | `MAIN_ACTION_HEIGHT` | 30 px |
+
+`Rhea.tab_padding()` tính đệm theo DPI và chiều cao chữ để tab
+vẫn đọc được khi tăng tỷ lệ hiển thị. Tab đang chọn và chưa chọn có cùng chiều cao.

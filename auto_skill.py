@@ -103,9 +103,35 @@ class Rhea:
     PRIMARY_HOVER = "#efbd61"
     SELECTED_TAB = "#424347"
     SELECTED_ROW = "#4f5157"
-    CONTROL_FONT = ("Segoe UI", 9)
+    FONT_FAMILY = "Segoe UI"
+    CAPTION_FONT = (FONT_FAMILY, 8)
+    CAPTION_STRONG_FONT = (FONT_FAMILY, 8, "bold")
+    CONTROL_FONT = (FONT_FAMILY, 9)
+    CONTROL_STRONG_FONT = (FONT_FAMILY, 9, "bold")
+    BODY_FONT = (FONT_FAMILY, 10)
+    SECTION_FONT = (FONT_FAMILY, 10, "bold")
+    TAB_FONT = SECTION_FONT
+    DIALOG_TITLE_FONT = (FONT_FAMILY, 11, "bold")
+    ABOUT_TITLE_FONT = (FONT_FAMILY, 14, "bold")
+    APP_TITLE_FONT = (FONT_FAMILY, 16, "bold")
+
     CONTROL_HEIGHT = 24
     MAIN_ACTION_HEIGHT = 30
+    TAB_HEIGHT = 26
+    TAB_HORIZONTAL_PADDING = 14
+
+    @classmethod
+    def tab_padding(cls, master):
+        font = tkfont.Font(master=master, font=cls.TAB_FONT)
+        scale = float(master.tk.call("tk", "scaling")) / (96 / 72)
+        # The Clam tab layout adds 4 px outside the font and custom padding.
+        extra = max(0, round(cls.TAB_HEIGHT * scale) - font.metrics("linespace") - 4)
+        return (
+            cls.TAB_HORIZONTAL_PADDING,
+            extra // 2,
+            cls.TAB_HORIZONTAL_PADDING,
+            extra - extra // 2,
+        )
 
     @classmethod
     def control_height(cls, master):
@@ -1256,7 +1282,7 @@ class SkillController:
             text=self._tr(title),
             bg=Rhea.CARD,
             fg=Rhea.FOREGROUND,
-            font=("Segoe UI", 11, "bold"),
+            font=Rhea.DIALOG_TITLE_FONT,
             anchor="w",
             justify="left",
         ).pack(fill="x", anchor="w")
@@ -1264,7 +1290,7 @@ class SkillController:
             "text": self._tr(message),
             "bg": Rhea.CARD,
             "fg": Rhea.SECONDARY_FOREGROUND,
-            "font": ("Segoe UI", 9),
+            "font": Rhea.CONTROL_FONT,
             "anchor": "w",
             "justify": "left",
             "wraplength": max(1, max_width - 36),
@@ -1300,7 +1326,7 @@ class SkillController:
                 fg=Rhea.FOREGROUND,
                 activebackground=Rhea.SECONDARY_HOVER,
                 activeforeground=Rhea.BRIGHT,
-                font=("Segoe UI", 9, "bold"),
+                font=Rhea.CONTROL_STRONG_FONT,
                 padx=12,
                 pady=4,
             )
@@ -1796,7 +1822,7 @@ class SkillController:
             darkcolor=Rhea.BACKGROUND,
             tabmargins=(0, 0, 0, 0),
         )
-        tab_padding = (14, 2, 14, 3)
+        tab_padding = Rhea.tab_padding(self.root)
         style.configure(
             "Workspace.TNotebook.Tab",
             background=Rhea.BACKGROUND,
@@ -1805,7 +1831,7 @@ class SkillController:
             lightcolor=Rhea.BACKGROUND,
             darkcolor=Rhea.BACKGROUND,
             focuscolor=Rhea.FOCUS,
-            font=("Segoe UI", 10, "bold"),
+            font=Rhea.TAB_FONT,
             padding=tab_padding,
         )
         tab_backgrounds = [("selected", Rhea.SELECTED_TAB), ("active", Rhea.SECONDARY_HOVER)]
@@ -1828,7 +1854,7 @@ class SkillController:
             bordercolor=Rhea.BORDER,
             lightcolor=Rhea.BORDER,
             darkcolor=Rhea.BORDER,
-            font=("Segoe UI", 9),
+            font=Rhea.CONTROL_FONT,
             padding=2,
         )
         style.map(
@@ -1848,7 +1874,7 @@ class SkillController:
             lightcolor=Rhea.FIELD_BORDER,
             darkcolor=Rhea.FIELD_BORDER,
             focuscolor=Rhea.FOCUS,
-            font=("Segoe UI", 9),
+            font=Rhea.CONTROL_FONT,
             padding=(7, 3),
         )
         style.map(
@@ -1878,7 +1904,7 @@ class SkillController:
             "Picker.TLabel",
             background=Rhea.CARD,
             foreground=Rhea.SECONDARY_FOREGROUND,
-            font=("Segoe UI", 9),
+            font=Rhea.CONTROL_FONT,
         )
         style.configure(
             "Picker.TEntry",
@@ -1889,7 +1915,7 @@ class SkillController:
             lightcolor=Rhea.FIELD_BORDER,
             darkcolor=Rhea.FIELD_BORDER,
             padding=(7, 4),
-            font=("Segoe UI", 9),
+            font=Rhea.CONTROL_FONT,
         )
         style.map(
             "Picker.TEntry",
@@ -1905,8 +1931,8 @@ class SkillController:
             foreground=Rhea.FOREGROUND,
             bordercolor=Rhea.FIELD_BORDER,
             borderwidth=1,
-            font=("Segoe UI", 9),
-            rowheight=tkfont.Font(root=self.root, font=("Segoe UI", 9)).metrics("linespace") + 10,
+            font=Rhea.CONTROL_FONT,
+            rowheight=tkfont.Font(root=self.root, font=Rhea.CONTROL_FONT).metrics("linespace") + 10,
         )
         style.map(
             "Picker.Treeview",
@@ -1919,7 +1945,7 @@ class SkillController:
             foreground=Rhea.FOREGROUND,
             relief="flat",
             padding=(6, 4),
-            font=("Segoe UI", 9, "bold"),
+            font=Rhea.CONTROL_STRONG_FONT,
         )
         style.map("Picker.Treeview.Heading", background=[("active", Rhea.SECONDARY)])
         style.configure(
@@ -1930,7 +1956,7 @@ class SkillController:
             lightcolor=Rhea.FIELD_BORDER,
             darkcolor=Rhea.FIELD_BORDER,
             focuscolor=Rhea.FOCUS,
-            font=("Segoe UI", 9),
+            font=Rhea.CONTROL_FONT,
             padding=(8, 5),
         )
         style.map(
@@ -1946,7 +1972,7 @@ class SkillController:
             lightcolor=Rhea.FIELD_BORDER,
             darkcolor=Rhea.FIELD_BORDER,
             focuscolor=Rhea.FOCUS,
-            font=("Segoe UI", 9, "bold"),
+            font=Rhea.CONTROL_STRONG_FONT,
         )
         style.map(
             "Picker.Primary.TButton",
@@ -1986,7 +2012,7 @@ class SkillController:
             text="Auto Skill",
             bg=Rhea.CARD,
             fg=Rhea.FOREGROUND,
-            font=("Segoe UI", 16, "bold"),
+            font=Rhea.APP_TITLE_FONT,
         ).pack(side="left", anchor="w")
         self.language_button = RoundedButton(
             title_row,
@@ -1996,7 +2022,7 @@ class SkillController:
             fg=Rhea.FOREGROUND,
             activebackground=Rhea.SECONDARY_HOVER,
             activeforeground=Rhea.BRIGHT,
-            font=("Segoe UI", 8, "bold"),
+            font=Rhea.CAPTION_STRONG_FONT,
             padx=7,
             pady=3,
         )
@@ -2006,7 +2032,7 @@ class SkillController:
             text=f"v{APP_VERSION}",
             bg=Rhea.CARD,
             fg=Rhea.SUBTLE_FOREGROUND,
-            font=("Segoe UI", 8),
+            font=Rhea.CAPTION_FONT,
         ).pack(side="right", anchor="e", pady=(5, 0))
 
         # Reserve the actions first so a short window never hides Stop.
@@ -2037,7 +2063,7 @@ class SkillController:
             fg=Rhea.FOREGROUND,
             activebackground=Rhea.SECONDARY_HOVER,
             activeforeground=Rhea.BRIGHT,
-            font=("Segoe UI", 9),
+            font=Rhea.CONTROL_FONT,
             padx=8,
             pady=3,
         )
@@ -2048,7 +2074,7 @@ class SkillController:
             textvariable=self.game_choice,
             bg=Rhea.BACKGROUND,
             fg=Rhea.FOREGROUND,
-            font=("Segoe UI", 9),
+            font=Rhea.CONTROL_FONT,
             anchor="w",
             width=18,
         ).pack(side="left", fill="x", expand=True, padx=(8, 0))
@@ -2060,7 +2086,7 @@ class SkillController:
             text="PROFILE",
             bg=Rhea.BACKGROUND,
             fg=Rhea.MUTED_FOREGROUND,
-            font=("Segoe UI", 9, "bold"),
+            font=Rhea.CONTROL_STRONG_FONT,
         ).pack(side="left", padx=(0, 7))
         self.profile_combo = ttk.Combobox(
             profile_bar,
@@ -2076,7 +2102,7 @@ class SkillController:
             profile_bar,
             bg=Rhea.BACKGROUND,
             fg=Rhea.SECONDARY_FOREGROUND,
-            font=("Segoe UI", 8),
+            font=Rhea.CAPTION_FONT,
         )
         self.save_profile_button = RoundedButton(
             profile_bar,
@@ -2086,7 +2112,7 @@ class SkillController:
             fg=Rhea.FOREGROUND,
             activebackground=Rhea.SECONDARY_HOVER,
             activeforeground=Rhea.BRIGHT,
-            font=("Segoe UI", 8, "bold"),
+            font=Rhea.CAPTION_STRONG_FONT,
             padx=7,
             pady=3,
         )
@@ -2131,14 +2157,14 @@ class SkillController:
             text="KỸ NĂNG",
             bg=Rhea.BACKGROUND,
             fg=Rhea.MUTED_FOREGROUND,
-            font=("Segoe UI", 9, "bold"),
+            font=Rhea.CONTROL_STRONG_FONT,
         ).pack(side="left")
         self.skill_count_label = tk.Label(
             skill_heading,
             text="",
             bg=Rhea.BACKGROUND,
             fg=Rhea.SUBTLE_FOREGROUND,
-            font=("Segoe UI", 9),
+            font=Rhea.CONTROL_FONT,
         )
         self.skill_count_label.pack(side="left", padx=(7, 0))
         self.add_skill_button = RoundedButton(
@@ -2149,7 +2175,7 @@ class SkillController:
             fg=Rhea.FOREGROUND,
             activebackground=Rhea.SECONDARY_HOVER,
             activeforeground=Rhea.BRIGHT,
-            font=("Segoe UI", 9, "bold"),
+            font=Rhea.CONTROL_STRONG_FONT,
             padx=7,
             pady=5,
         )
@@ -2159,7 +2185,7 @@ class SkillController:
         skill_panel.pack(fill="both", expand=True)
         self.skill_header_frame = tk.Frame(skill_panel, bg=Rhea.CARD)
         self.skill_header_frame.configure(height=23)
-        self.skill_header_font = tkfont.Font(root=self.root, font=("Segoe UI", 8, "bold"))
+        self.skill_header_font = tkfont.Font(root=self.root, font=Rhea.CAPTION_STRONG_FONT)
         self.skill_compact_layout = None
         self.skill_header_frame.grid_propagate(False)
         self.skill_header_frame.grid(row=0, column=0, sticky="ew", padx=(4, 2))
@@ -2215,7 +2241,7 @@ class SkillController:
             text="Thời gian",
             bg=Rhea.BACKGROUND,
             fg=Rhea.FOREGROUND,
-            font=("Segoe UI", 10, "bold"),
+            font=Rhea.SECTION_FONT,
         )
         timing_heading.pack(anchor="w", pady=(2, 6))
         settings = tk.Frame(settings_content, bg=Rhea.CARD, padx=12, pady=8)
@@ -2225,7 +2251,7 @@ class SkillController:
             text="Nhịp lặp khi hồi chiêu = 0",
             bg=Rhea.CARD,
             fg=Rhea.SECONDARY_FOREGROUND,
-            font=("Segoe UI", 10),
+            font=Rhea.BODY_FONT,
         ).grid(row=0, column=0, sticky="w")
         interval_entry = self.interval_entry = ttk.Entry(
             settings,
@@ -2237,14 +2263,14 @@ class SkillController:
         interval_entry.grid(row=0, column=1, padx=(12, 8))
         self.fixed_run_configuration_controls.append((interval_entry, tk.NORMAL))
         tk.Label(
-            settings, text="ms", bg=Rhea.CARD, fg=Rhea.MUTED_FOREGROUND, font=("Segoe UI", 10)
+            settings, text="ms", bg=Rhea.CARD, fg=Rhea.MUTED_FOREGROUND, font=Rhea.BODY_FONT
         ).grid(row=0, column=2, sticky="w")
         tk.Label(
             settings,
             text="Khoảng cách giữa phím",
             bg=Rhea.CARD,
             fg=Rhea.SECONDARY_FOREGROUND,
-            font=("Segoe UI", 10),
+            font=Rhea.BODY_FONT,
         ).grid(row=1, column=0, sticky="w", pady=(4, 0))
         key_gap_entry = self.key_gap_entry = ttk.Entry(
             settings,
@@ -2256,7 +2282,7 @@ class SkillController:
         key_gap_entry.grid(row=1, column=1, padx=(12, 8), pady=(4, 0))
         self.fixed_run_configuration_controls.append((key_gap_entry, tk.NORMAL))
         tk.Label(
-            settings, text="ms", bg=Rhea.CARD, fg=Rhea.MUTED_FOREGROUND, font=("Segoe UI", 10)
+            settings, text="ms", bg=Rhea.CARD, fg=Rhea.MUTED_FOREGROUND, font=Rhea.BODY_FONT
         ).grid(row=1, column=2, sticky="w", pady=(4, 0))
         auto_button = RoundedButton(
             settings,
@@ -2266,7 +2292,7 @@ class SkillController:
             fg=Rhea.FOREGROUND,
             activebackground=Rhea.SECONDARY_HOVER,
             activeforeground=Rhea.BRIGHT,
-            font=("Segoe UI", 9, "bold"),
+            font=Rhea.CONTROL_STRONG_FONT,
             padx=12,
             pady=4,
         )
@@ -2310,7 +2336,7 @@ class SkillController:
             text="PHÍM TẮT TOÀN CỤC",
             bg=Rhea.CARD,
             fg=Rhea.MUTED_FOREGROUND,
-            font=("Segoe UI", 10, "bold"),
+            font=Rhea.SECTION_FONT,
         )
         hotkey_headings = [
             tk.Label(
@@ -2318,7 +2344,7 @@ class SkillController:
                 text=text,
                 bg=Rhea.CARD,
                 fg=Rhea.MUTED_FOREGROUND,
-                font=("Segoe UI", 9),
+                font=Rhea.CONTROL_FONT,
                 anchor="w",
             )
             for text in ("Hành động", "Tổ hợp", "Phím")
@@ -2329,7 +2355,7 @@ class SkillController:
                 text=text,
                 bg=Rhea.CARD,
                 fg=Rhea.FOREGROUND,
-                font=("Segoe UI", 9),
+                font=Rhea.CONTROL_FONT,
                 anchor="w",
             )
             for text in ("Bắt đầu / dừng", "Dừng ngay")
@@ -2369,7 +2395,7 @@ class SkillController:
             fg=Rhea.FOREGROUND,
             activebackground=Rhea.SECONDARY_HOVER,
             activeforeground=Rhea.BRIGHT,
-            font=("Segoe UI", 9, "bold"),
+            font=Rhea.CONTROL_STRONG_FONT,
             padx=12,
             pady=4,
         )
@@ -2422,7 +2448,7 @@ class SkillController:
             fg=Rhea.FOREGROUND,
             activebackground=Rhea.SECONDARY_HOVER,
             activeforeground=Rhea.BRIGHT,
-            font=("Segoe UI", 9, "bold"),
+            font=Rhea.CONTROL_STRONG_FONT,
             padx=12,
             pady=4,
         )
@@ -2443,7 +2469,7 @@ class SkillController:
             fg=Rhea.SECONDARY_FOREGROUND,
             activebackground=Rhea.SECONDARY_HOVER,
             activeforeground=Rhea.BRIGHT,
-            font=("Segoe UI", 9, "bold"),
+            font=Rhea.CONTROL_STRONG_FONT,
             padx=12,
             pady=4,
         )
@@ -2458,7 +2484,7 @@ class SkillController:
             fg=Rhea.PRIMARY_FOREGROUND,
             activebackground=Rhea.PRIMARY_HOVER,
             activeforeground=Rhea.PRIMARY_FOREGROUND,
-            font=("Segoe UI", 10, "bold"),
+            font=Rhea.SECTION_FONT,
             pady=6,
             main_action=True,
         )
@@ -2470,7 +2496,7 @@ class SkillController:
             fg=Rhea.FOREGROUND,
             activebackground=Rhea.STOP_HOVER,
             activeforeground=Rhea.BRIGHT,
-            font=("Segoe UI", 10, "bold"),
+            font=Rhea.SECTION_FONT,
             pady=6,
             main_action=True,
         )
@@ -2503,7 +2529,7 @@ class SkillController:
         status_bar = tk.Frame(footer, bg=Rhea.CARD, padx=10, pady=6)
         status_bar.pack(fill="x", pady=(6, 0))
         self.runtime_state_label = tk.Label(
-            status_bar, bg=Rhea.CARD, font=("Segoe UI", 10, "bold"), anchor="w"
+            status_bar, bg=Rhea.CARD, font=Rhea.SECTION_FONT, anchor="w"
         )
         self.runtime_state_label.pack(fill="x")
         status_label = tk.Label(
@@ -2511,7 +2537,7 @@ class SkillController:
             textvariable=self.status,
             bg=Rhea.CARD,
             fg=Rhea.SECONDARY_FOREGROUND,
-            font=("Segoe UI", 9),
+            font=Rhea.CONTROL_FONT,
             anchor="w",
             justify="left",
         )
@@ -2566,10 +2592,10 @@ class SkillController:
             text="Auto Skill",
             bg=Rhea.CARD,
             fg=Rhea.FOREGROUND,
-            font=("Segoe UI", 14, "bold"),
+            font=Rhea.ABOUT_TITLE_FONT,
         ).pack(anchor="w")
         self.about_version = tk.Label(
-            summary, bg=Rhea.CARD, fg=Rhea.SECONDARY_FOREGROUND, font=("Segoe UI", 10)
+            summary, bg=Rhea.CARD, fg=Rhea.SECONDARY_FOREGROUND, font=Rhea.BODY_FONT
         )
         self.about_version.pack(anchor="w", pady=(2, 8))
         if portable_update.PREVIEW_TAG:
@@ -2578,14 +2604,14 @@ class SkillController:
                 text="Kênh thử nghiệm",
                 bg=Rhea.CARD,
                 fg=Rhea.SECONDARY_FOREGROUND,
-                font=("Segoe UI", 9, "bold"),
+                font=Rhea.CONTROL_STRONG_FONT,
             ).pack(anchor="w", pady=(0, 6))
         description = tk.Label(
             summary,
             text="Gửi phím theo hồ sơ cho cửa sổ bạn chọn.",
             bg=Rhea.CARD,
             fg=Rhea.FOREGROUND,
-            font=("Segoe UI", 10),
+            font=Rhea.BODY_FONT,
             anchor="w",
             justify="left",
         )
@@ -2599,7 +2625,7 @@ class SkillController:
             text="Bản mới trên GitHub",
             bg=Rhea.BACKGROUND,
             fg=Rhea.FOREGROUND,
-            font=("Segoe UI", 10, "bold"),
+            font=Rhea.SECTION_FONT,
         ).pack(anchor="w", pady=(16, 6))
         self.releases_button = RoundedButton(
             parent,
@@ -2609,7 +2635,7 @@ class SkillController:
             fg=Rhea.FOREGROUND,
             activebackground=Rhea.SECONDARY_HOVER,
             activeforeground=Rhea.BRIGHT,
-            font=("Segoe UI", 9, "bold"),
+            font=Rhea.CONTROL_STRONG_FONT,
             padx=12,
             pady=4,
         )
@@ -2618,7 +2644,7 @@ class SkillController:
             parent,
             bg=Rhea.BACKGROUND,
             fg=Rhea.SECONDARY_FOREGROUND,
-            font=("Segoe UI", 10),
+            font=Rhea.BODY_FONT,
             anchor="w",
             justify="left",
             textvariable=self.update_text,
@@ -2639,7 +2665,7 @@ class SkillController:
             fg=Rhea.FOREGROUND,
             activebackground=Rhea.SECONDARY_HOVER,
             activeforeground=Rhea.BRIGHT,
-            font=("Segoe UI", 9, "bold"),
+            font=Rhea.CONTROL_STRONG_FONT,
             padx=12,
             pady=4,
         )
@@ -2651,7 +2677,7 @@ class SkillController:
             fg=Rhea.FOREGROUND,
             activebackground=Rhea.SECONDARY_HOVER,
             activeforeground=Rhea.BRIGHT,
-            font=("Segoe UI", 9, "bold"),
+            font=Rhea.CONTROL_STRONG_FONT,
             padx=12,
             pady=4,
         )
@@ -2907,7 +2933,7 @@ class SkillController:
                 highlightcolor=Rhea.FOCUS,
                 fg=Rhea.FOREGROUND,
                 activeforeground=Rhea.FOREGROUND,
-                font=("Segoe UI", 9),
+                font=Rhea.CONTROL_FONT,
                 anchor="w",
                 command=self._update_skill_count,
             )
@@ -2992,7 +3018,7 @@ class SkillController:
                         text=self._tr(heading),
                         bg=Rhea.CARD,
                         fg=Rhea.MUTED_FOREGROUND,
-                        font=("Segoe UI", 9),
+                        font=Rhea.CONTROL_FONT,
                         anchor="w",
                     )
                     for heading in self.skill_headings[1:]
@@ -3910,7 +3936,7 @@ class SkillController:
                 state="readonly",
                 style="Picker.TEntry",
             ).pack(fill="x", pady=(0, 3))
-        row_font = tkfont.Font(root=dialog, font=("Segoe UI", 9))
+        row_font = tkfont.Font(root=dialog, font=Rhea.CONTROL_FONT)
         actions = ttk.Frame(dialog, style="Picker.TFrame", padding=(12, 8, 12, 12))
         actions.grid(row=4, column=0, sticky="ew")
 
