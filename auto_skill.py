@@ -121,7 +121,7 @@ ENGLISH_TEXT = {
     "ÁP DỤNG PHÍM TẮT": "APPLY HOTKEYS",
     "Chọn game": "Choose game",
     "Cửa sổ đang mở": "Open window",
-    "Tìm theo tên cửa sổ hoặc EXE": "Search window name or EXE",
+    "Tìm": "Search",
     "Không tìm thấy cửa sổ phù hợp.": "No matching windows.",
     "Chọn": "Select",
     "Hủy": "Cancel",
@@ -2789,7 +2789,7 @@ class SkillController:
         dialog.title(self._tr("Chọn game"))
         dialog.transient(self.root)
         dialog.minsize(380, 275)
-        dialog.geometry("500x330")
+        dialog.geometry("460x310")
         dialog.columnconfigure(0, weight=1)
         dialog.rowconfigure(1, weight=1)
         result = ""
@@ -2799,9 +2799,9 @@ class SkillController:
         summary = tk.StringVar(master=dialog)
         search_frame = ttk.Frame(dialog, padding=(12, 12, 12, 0))
         search_frame.grid(row=0, column=0, sticky="ew")
-        ttk.Label(search_frame, text=self._tr("Tìm theo tên cửa sổ hoặc EXE")).pack(anchor="w")
+        ttk.Label(search_frame, text=self._tr("Tìm")).pack(side="left", padx=(0, 8))
         search = ttk.Entry(search_frame, textvariable=query)
-        search.pack(fill="x", pady=(4, 0))
+        search.pack(side="left", fill="x", expand=True)
         table_frame = ttk.Frame(dialog, padding=(12, 8, 12, 0))
         table_frame.grid(row=1, column=0, sticky="nsew")
         table_frame.columnconfigure(0, weight=1)
@@ -2827,7 +2827,11 @@ class SkillController:
             row = rows.get(selected[0]) if selected else None
             accept.state(["!disabled"] if row else ["disabled"])
             if row:
-                summary.set(row.path)
+                same_label = sum(
+                    item.title == row.title and Path(item.path).name == Path(row.path).name
+                    for item in rows.values()
+                )
+                summary.set(row.path if same_label > 1 else "")
 
         def render_rows(*_args):
             previous = rows.get(table.selection()[0]) if table.selection() else None
