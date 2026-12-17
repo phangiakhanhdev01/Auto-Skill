@@ -119,6 +119,8 @@ class Rhea:
     MAIN_ACTION_HEIGHT = 30
     TAB_HEIGHT = 26
     TAB_HORIZONTAL_PADDING = 14
+    WINDOW_SIDE_INSET = 15
+    WORKSPACE_PAGE_PADDING = 5
 
     @classmethod
     def tab_padding(cls, master):
@@ -1865,7 +1867,7 @@ class SkillController:
             lightcolor=[("focus", Rhea.FOCUS)],
             darkcolor=[("focus", Rhea.FOCUS)],
         )
-        style.configure("SkillRow.Skill.TCombobox", arrowsize=12, padding=(1, 2))
+        style.configure("SkillRow.Skill.TCombobox", arrowsize=12)
         style.configure(
             "Profile.TMenubutton",
             background=Rhea.SECONDARY,
@@ -1992,24 +1994,27 @@ class SkillController:
         # Keep the native rectangular ttk widgets. Measure the theme's own
         # border and font so one DPI-aware token sets their outer height.
         height = Rhea.control_height(self.root)
-        for widget_type, style_name in (
-            (ttk.Entry, "Picker.TEntry"),
-            (ttk.Combobox, "Skill.TCombobox"),
-            (ttk.Menubutton, "Profile.TMenubutton"),
-            (ttk.Button, "Picker.TButton"),
-            (ttk.Button, "Picker.Primary.TButton"),
+        for widget_type, style_name, side_padding in (
+            (ttk.Entry, "Picker.TEntry", 6),
+            (ttk.Combobox, "Skill.TCombobox", 6),
+            (ttk.Combobox, "SkillRow.Skill.TCombobox", 1),
+            (ttk.Menubutton, "Profile.TMenubutton", 6),
+            (ttk.Button, "Picker.TButton", 6),
+            (ttk.Button, "Picker.Primary.TButton", 6),
         ):
-            style.configure(style_name, font=Rhea.CONTROL_FONT, padding=(6, 0, 6, 0))
+            style.configure(style_name, font=Rhea.CONTROL_FONT, padding=(side_padding, 0))
             probe = widget_type(self.root, style=style_name)
             try:
                 extra = max(0, height - probe.winfo_reqheight())
             finally:
                 probe.destroy()
-            style.configure(style_name, padding=(6, extra // 2, 6, extra - extra // 2))
+            style.configure(
+                style_name, padding=(side_padding, extra // 2, side_padding, extra - extra // 2)
+            )
         style.configure("Profile.TMenubutton", background=Rhea.FIELD)
 
     def _build_ui(self):
-        header = tk.Frame(self.root, bg=Rhea.BACKGROUND, padx=18, pady=6)
+        header = tk.Frame(self.root, bg=Rhea.BACKGROUND, padx=Rhea.WINDOW_SIDE_INSET, pady=6)
         header.pack(fill="x")
         title_row = tk.Frame(header, bg=Rhea.BACKGROUND)
         title_row.pack(fill="x", pady=(1, 0))
@@ -2042,7 +2047,7 @@ class SkillController:
         ).pack(side="right", anchor="e", pady=(5, 0))
 
         # Reserve the actions first so a short window never hides Stop.
-        footer = tk.Frame(self.root, bg=Rhea.BACKGROUND, padx=18, pady=4)
+        footer = tk.Frame(self.root, bg=Rhea.BACKGROUND, padx=Rhea.WINDOW_SIDE_INSET, pady=4)
         footer.pack(side="bottom", fill="x")
         self.workspace = ttk.Notebook(self.root, style="Workspace.TNotebook", takefocus=True)
         self.workspace.pack(fill="both", expand=True, padx=8, pady=(8, 0))
@@ -2204,7 +2209,7 @@ class SkillController:
         self.skill_combo_character_width = skill_font.measure("0")
         self.skill_compact_layout = None
         self.skill_header_frame.grid_propagate(False)
-        self.skill_header_frame.grid(row=0, column=0, sticky="ew", padx=(4, 2))
+        self.skill_header_frame.grid(row=0, column=0, sticky="ew")
         self.skill_headings = ("DÙNG", "NHÓM PHÍM", "PHÍM", "CHẾ ĐỘ", "Hồi chiêu (s)")
         self.skill_header_labels = []
         for label in self.skill_headings:
@@ -2227,7 +2232,7 @@ class SkillController:
             highlightthickness=0,
             bd=0,
         )
-        self.skill_canvas.grid(row=1, column=0, sticky="nsew", padx=(4, 2))
+        self.skill_canvas.grid(row=1, column=0, sticky="nsew")
         self.skill_scrollbar = ttk.Scrollbar(
             skill_panel,
             orient="vertical",
@@ -2546,7 +2551,7 @@ class SkillController:
         self._layout_main_actions = layout_actions
         layout_actions()
 
-        status_bar = tk.Frame(footer, bg=Rhea.BACKGROUND, padx=10, pady=6)
+        status_bar = tk.Frame(footer, bg=Rhea.BACKGROUND, pady=6)
         status_bar.pack(fill="x", pady=(6, 0))
         self.runtime_state_label = tk.Label(
             status_bar, bg=Rhea.BACKGROUND, font=Rhea.SECTION_FONT, anchor="w"
@@ -2593,7 +2598,7 @@ class SkillController:
         scrollbar.grid(row=0, column=1, sticky="ns")
         scrollbar.grid_remove()
         canvas.configure(yscrollcommand=scrollbar.set)
-        content = tk.Frame(canvas, bg=Rhea.BACKGROUND, padx=2, pady=12)
+        content = tk.Frame(canvas, bg=Rhea.BACKGROUND, padx=Rhea.WORKSPACE_PAGE_PADDING, pady=12)
         item = canvas.create_window(0, 0, window=content, anchor="nw")
         self.workspace_pages[str(viewport)] = (canvas, scrollbar, item)
         canvas.bind("<Configure>", lambda _event: self._resize_main_viewport())
@@ -2949,6 +2954,7 @@ class SkillController:
                 variable=self.enabled[index],
                 text=str(index + 1),
                 width=0,
+                pady=0,
                 bg=Rhea.BACKGROUND,
                 activebackground=Rhea.BACKGROUND,
                 selectcolor=Rhea.RAISED,
@@ -3170,9 +3176,9 @@ class SkillController:
                     control.grid(
                         row=index,
                         column=column,
-                        sticky="ew" if 1 <= column <= 4 else "w",
+                        sticky="ew" if column else "w",
                         padx=(0, gap),
-                        pady=1,
+                        pady=2,
                     )
         self.root.after_idle(self._sync_skill_header_positions)
 

@@ -32,3 +32,9 @@ vẫn đọc được khi tăng tỷ lệ hiển thị. Tab đang chọn và ch�
 Ba tab, phần đầu cửa sổ và trạng thái dùng chung nền `BACKGROUND`.
 Dùng tiêu đề và khoảng cách để phân nhóm, không dùng thẻ nền lồng nhau.
 Giữ nền riêng cho điều khiển, tab đang chọn và hộp thoại.
+
+## Căn lề điều khiển
+
+Màn hình chính dùng chung mép trái cho phần đầu, bảng kỹ năng, trạng thái
+và hàng nút chính. Tiêu đề cột bám theo mép trái ô bên dưới. Ô chọn, ô nhập
+và nút Xóa trong cùng một hàng dùng cùng token chiều cao điều khiển.

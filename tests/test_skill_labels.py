@@ -55,6 +55,33 @@ class SkillLabelTests(unittest.TestCase):
                             self.assertEqual(combo.grid_info()["row"], row)
                             self.assertEqual(combo.xview(), (0.0, 1.0))
 
+    def test_skill_inputs_share_row_edges_and_workspace_alignment(self):
+        c = self.controller
+        for language in ("vi", "en"):
+            with self.subTest(language=language):
+                if c.language != language:
+                    c.toggle_language()
+                self.root.update()
+                self.assertFalse(c.skill_compact_layout)
+                self.assertEqual(c.skill_canvas.winfo_rootx(), c.game_button.winfo_rootx())
+                self.assertEqual(c.skill_canvas.winfo_rootx(), c.toggle_button.winfo_rootx())
+                first_control_edges = None
+                for row in range(len(c.skill_key_combos)):
+                    controls = [
+                        control for control, _ in c.skill_row_controls[6 * row : 6 * row + 6]
+                    ]
+                    inputs = controls[1:]
+                    self.assertEqual(len({w.winfo_rooty() for w in inputs}), 1)
+                    self.assertEqual(
+                        {w.winfo_height() for w in inputs}, {app.Rhea.control_height(self.root)}
+                    )
+                    edges = [(w.winfo_rootx(), w.winfo_width()) for w in inputs]
+                    if first_control_edges is None:
+                        first_control_edges = edges
+                    self.assertEqual(edges, first_control_edges)
+                    for heading, control in zip(c.skill_header_labels, controls):
+                        self.assertEqual(heading.winfo_rootx(), control.winfo_rootx())
+
     def test_cooldown_header_keeps_its_unit_on_one_line_at_default_width(self):
         c = self.controller
         for language in ("vi", "en"):
