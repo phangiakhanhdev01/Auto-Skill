@@ -1159,6 +1159,46 @@ class ControllerTestCase(unittest.TestCase):
             controller.remove_skill_buttons[0].invoke()
         self.assertTrue(controller.remove_skill_buttons[0].instate(["disabled"]))
 
+    def test_keyboard_removal_focuses_surviving_key_control(self):
+        controller = self.controller
+        old_keys = [key.get() for key in controller.skill_keys]
+        remove_button = controller.remove_skill_buttons[1]
+        remove_button.focus_force()
+        self.root.update()
+        self.assertIs(self.root.focus_get(), remove_button)
+
+        remove_button.event_generate("<Return>")
+        self.root.update()
+
+        expected_keys = old_keys[:1] + old_keys[2:]
+        self.assertEqual([key.get() for key in controller.skill_keys], expected_keys)
+        focused = self.root.focus_get()
+        self.assertIs(focused, controller.skill_key_combos[1])
+
+        focused.event_generate("<Return>")
+        self.root.update()
+        self.assertEqual([key.get() for key in controller.skill_keys], expected_keys)
+
+    def test_keyboard_removal_from_end_focuses_previous_row_or_add(self):
+        controller = self.controller
+        for remaining in range(len(controller.enabled) - 1, 0, -1):
+            with self.subTest(remaining=remaining):
+                remove_button = controller.remove_skill_buttons[-1]
+                remove_button.focus_force()
+                self.root.update()
+                self.assertIs(self.root.focus_get(), remove_button)
+
+                remove_button.event_generate("<Return>")
+                self.root.update()
+
+                self.assertEqual(len(controller.enabled), remaining)
+                expected_focus = (
+                    controller.skill_key_combos[-1]
+                    if remaining > 1
+                    else controller.add_skill_button
+                )
+                self.assertIs(self.root.focus_get(), expected_focus)
+
     def test_skill_wheel_stays_local_and_offscreen_focus_is_revealed(self):
         controller = self.controller
         with patch.object(controller, "_save_settings", return_value=True):

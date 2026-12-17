@@ -3254,7 +3254,7 @@ class SkillController:
         self._refresh_skill_rows()
         if focus_was_in_list:
             if len(self.enabled) > 1:
-                self.remove_skill_buttons[min(index, len(self.enabled) - 1)].focus_set()
+                self.skill_key_combos[min(index, len(self.enabled) - 1)].focus_set()
             else:
                 self.add_skill_button.focus_set()
         self._save_settings()
