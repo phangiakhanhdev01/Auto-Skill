@@ -340,6 +340,19 @@ class ControllerTestCase(unittest.TestCase):
                 "https://github.com/phangiakhanhdev01/Auto-Skill/releases"
             )
 
+    def test_default_width_keeps_skill_fields_on_one_line(self):
+        c = self.controller
+        self.assertEqual(self.root.winfo_width(), 480)
+        for _language in ("vi", "en"):
+            self.assertFalse(c.skill_compact_layout)
+            controls = [control for control, _state in c.skill_row_controls[:6]]
+            self.assertEqual({int(control.grid_info()["row"]) for control in controls}, {0})
+            self.assertLessEqual(
+                controls[-1].winfo_x() + controls[-1].winfo_width(), c.skill_canvas.winfo_width()
+            )
+            c.toggle_language()
+            self.root.update()
+
     def test_workspace_has_no_visible_client_border(self):
         style = app.ttk.Style(self.root)
         for option in ("bordercolor", "lightcolor", "darkcolor"):
@@ -748,10 +761,10 @@ class ControllerTestCase(unittest.TestCase):
                 self.assertGreaterEqual(label.winfo_width(), label.winfo_reqwidth())
                 self.assertLessEqual(label.winfo_rootx() + label.winfo_width(), right_edge)
 
-        verify("Nhịp lặp khi hồi chiêu = 0", "Khoảng cách giữa phím", "HỒI CHIÊU (s)")
+        verify("Nhịp lặp khi hồi chiêu = 0", "Khoảng cách giữa phím", "Hồi chiêu (s)")
         controller.toggle_language()
         self.root.update_idletasks()
-        verify("Repeat when cooldown = 0", "Gap between key presses", "COOLDOWN (s)")
+        verify("Repeat when cooldown = 0", "Gap between key presses", "Cooldown (s)")
 
     def test_running_clears_stale_waiting_feedback_but_preserves_other_messages(self):
         c = self.controller

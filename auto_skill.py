@@ -203,7 +203,7 @@ ENGLISH_TEXT = {
     "PHÍM": "KEY",
     "Phím": "Key",
     "CHẾ ĐỘ": "MODE",
-    "HỒI CHIÊU (s)": "COOLDOWN (s)",
+    "Hồi chiêu (s)": "Cooldown (s)",
     "Nhịp lặp khi hồi chiêu = 0": "Repeat when cooldown = 0",
     "Khoảng cách giữa phím": "Gap between key presses",
     "TỰ TÍNH": "AUTO",
@@ -990,7 +990,7 @@ class SkillController:
     def __init__(self, root):
         self.root = root
         self.root.title(f"Auto Skill v{APP_VERSION}")
-        self.root.geometry("520x660")
+        self.root.geometry("480x660")
         self.root.minsize(440, 660)
         self.root.configure(bg=Rhea.BACKGROUND)
         try:
@@ -2012,7 +2012,7 @@ class SkillController:
         footer = tk.Frame(self.root, bg=Rhea.BACKGROUND, padx=18, pady=4)
         footer.pack(side="bottom", fill="x")
         self.workspace = ttk.Notebook(self.root, style="Workspace.TNotebook", takefocus=True)
-        self.workspace.pack(fill="both", expand=True, padx=16, pady=(8, 0))
+        self.workspace.pack(fill="both", expand=True, padx=8, pady=(8, 0))
         self.workspace.enable_traversal()
         self.workspace_labels = {}
         self.workspace_pages = {}
@@ -2161,8 +2161,8 @@ class SkillController:
         self.skill_header_font = tkfont.Font(root=self.root, font=("Segoe UI", 8, "bold"))
         self.skill_compact_layout = None
         self.skill_header_frame.grid_propagate(False)
-        self.skill_header_frame.grid(row=0, column=0, sticky="ew", padx=(10, 8))
-        self.skill_headings = ("DÙNG", "NHÓM PHÍM", "PHÍM", "CHẾ ĐỘ", "HỒI CHIÊU (s)")
+        self.skill_header_frame.grid(row=0, column=0, sticky="ew", padx=(4, 2))
+        self.skill_headings = ("DÙNG", "NHÓM PHÍM", "PHÍM", "CHẾ ĐỘ", "Hồi chiêu (s)")
         self.skill_header_labels = []
         for label in self.skill_headings:
             header_label = tk.Label(
@@ -2184,7 +2184,7 @@ class SkillController:
             highlightthickness=0,
             bd=0,
         )
-        self.skill_canvas.grid(row=1, column=0, sticky="nsew", padx=(10, 8))
+        self.skill_canvas.grid(row=1, column=0, sticky="nsew", padx=(4, 2))
         self.skill_scrollbar = ttk.Scrollbar(
             skill_panel, orient="vertical", command=self.skill_canvas.yview
         )
@@ -2897,7 +2897,7 @@ class SkillController:
                 self.skill_rows_frame,
                 variable=self.enabled[index],
                 text=str(index + 1),
-                width=3,
+                width=0,
                 bg=Rhea.CARD,
                 activebackground=Rhea.CARD,
                 selectcolor=Rhea.RAISED,
@@ -2953,7 +2953,7 @@ class SkillController:
                 textvariable=self.skill_modes[index],
                 values=tuple(self._tr(mode) for mode in SKILL_PRESS_MODES),
                 state="readonly",
-                width=6,
+                width=5,
                 style="Skill.TCombobox",
             )
             self.skill_mode_combos.append(mode_combo)
@@ -3081,7 +3081,7 @@ class SkillController:
                 self.skill_header_font.measure(label) + 4,
                 self.skill_header_font.measure(ENGLISH_TEXT.get(label, label)) + 4,
             )
-        gaps = (4, 5, 5, 5, 5, 0)
+        gaps = (2, 2, 2, 2, 2, 0)
         minimums = [value + gap for value, gap in zip(column_widths, gaps)]
         compact = width < sum(minimums)
         if self.skill_compact_layout == compact:
@@ -3143,7 +3143,7 @@ class SkillController:
             control = self.skill_row_controls[index][0]
             x = control.winfo_rootx() - header_x
             column_width = self.skill_rows_frame.grid_bbox(index, 0)[2]
-            width = max(1, control.winfo_width(), column_width - 5)
+            width = max(1, control.winfo_width(), column_width - 2)
             label.configure(wraplength=width, anchor="w")
             header_height = max(header_height, label.winfo_reqheight())
             positions.append((label, x, width))
