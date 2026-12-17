@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import auto_skill as app
 
+
 class WindowEnumerationTests(unittest.TestCase):
     def test_refresh_lists_visible_named_accessible_external_windows(self):
         def enumerate_windows(callback, data):
@@ -13,18 +14,31 @@ class WindowEnumerationTests(unittest.TestCase):
             return True
 
         def window_pid(handle, output):
-            ctypes.cast(output, ctypes.POINTER(app.wintypes.DWORD))[0] = os.getpid() if handle == 13 else handle
+            ctypes.cast(output, ctypes.POINTER(app.wintypes.DWORD))[0] = (
+                os.getpid() if handle == 13 else handle
+            )
             return 1
 
         def window_title(handle, output, capacity):
-            output.value = {10: "Zeta", 11: "Hidden", 12: "", 13: "Auto Skill", 14: "Denied", 15: "Alpha"}[handle]
+            output.value = {
+                10: "Zeta",
+                11: "Hidden",
+                12: "",
+                13: "Auto Skill",
+                14: "Denied",
+                15: "Alpha",
+            }[handle]
             return len(output.value)
 
-        with patch.object(app.user32, "EnumWindows", enumerate_windows), patch.object(
-            app.user32, "IsWindowVisible", lambda handle: handle != 11
-        ), patch.object(app.user32, "GetWindowThreadProcessId", window_pid), patch.object(
-            app.user32, "GetWindowTextW", window_title
-        ), patch.object(app, "process_executable", lambda pid: "" if pid == 14 else r"c:\games\sample.exe"):
+        with (
+            patch.object(app.user32, "EnumWindows", enumerate_windows),
+            patch.object(app.user32, "IsWindowVisible", lambda handle: handle != 11),
+            patch.object(app.user32, "GetWindowThreadProcessId", window_pid),
+            patch.object(app.user32, "GetWindowTextW", window_title),
+            patch.object(
+                app, "process_executable", lambda pid: "" if pid == 14 else r"c:\games\sample.exe"
+            ),
+        ):
             items = app.list_game_windows()
         self.assertEqual([(row.title, row.pid) for row in items], [("Alpha", 15), ("Zeta", 10)])
 

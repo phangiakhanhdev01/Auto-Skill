@@ -2,6 +2,7 @@ import copy
 import json
 import os
 import queue
+import sys
 import tempfile
 import threading
 import time
@@ -26,13 +27,16 @@ class PureLogicTests(unittest.TestCase):
         )
 
         self.assertEqual(len(configs), 2)
-        self.assertEqual(configs[0], {
-            "enabled": False,
-            "group": app.KEY_TO_GROUP["F1"],
-            "key": "F1",
-            "cooldown": "1.5",
-            "mode": "Giữ",
-        })
+        self.assertEqual(
+            configs[0],
+            {
+                "enabled": False,
+                "group": app.KEY_TO_GROUP["F1"],
+                "key": "F1",
+                "cooldown": "1.5",
+                "mode": "Giữ",
+            },
+        )
         self.assertEqual(configs[1]["key"], "1")
         self.assertEqual(configs[1]["cooldown"], "0")
         self.assertEqual(configs[1]["mode"], "Bấm")
@@ -168,9 +172,10 @@ class PureLogicTests(unittest.TestCase):
     def test_profile_signature_handles_overflowed_json_exponents(self):
         profile = json.loads('{"interval": 1e999, "key_gap": -1e999}')
         signature = app.SkillController._profile_signature(profile)
-        self.assertEqual(signature, app.SkillController._profile_signature(
-            {"interval": "inf", "key_gap": "-inf"}
-        ))
+        self.assertEqual(
+            signature,
+            app.SkillController._profile_signature({"interval": "inf", "key_gap": "-inf"}),
+        )
 
     def test_saved_choice_rejects_unknown_values(self):
         self.assertEqual(
@@ -183,12 +188,18 @@ class PureLogicTests(unittest.TestCase):
         controller.language = "en"
 
         self.assertEqual(controller._tr("CẤU HÌNH"), "PROFILE")
-        self.assertEqual(controller._tr("Đã lưu profile: {name}", name="Raid"), "Saved profile: Raid")
-        self.assertEqual(controller._tr("Profile 'Raid' đã tồn tại."), "Profile 'Raid' already exists.")
+        self.assertEqual(
+            controller._tr("Đã lưu profile: {name}", name="Raid"), "Saved profile: Raid"
+        )
+        self.assertEqual(
+            controller._tr("Hồ sơ 'Raid' đã tồn tại."), "Profile 'Raid' already exists."
+        )
 
         controller.language = "vi"
         self.assertEqual(controller._tr("PROFILE"), "CẤU HÌNH")
-        self.assertEqual(controller._tr("Saved profile: {name}", name="Raid"), "Đã lưu profile: Raid")
+        self.assertEqual(
+            controller._tr("Saved profile: {name}", name="Raid"), "Đã lưu profile: Raid"
+        )
 
     def test_hotkey_formatting_uses_canonical_modifiers(self):
         self.assertEqual(app.SkillController._format_hotkey(("Ctrl+Alt", "F6")), "Ctrl+Alt+F6")
@@ -242,13 +253,20 @@ class Win32BoundaryTests(unittest.TestCase):
             app._send_input_event(event, "failure")
         send_input.assert_called_once()
 
-        with patch.object(app.user32, "SendInput", return_value=0), patch.object(app.ctypes, "get_last_error", return_value=0):  # noqa: SIM117
+        with (
+            patch.object(app.user32, "SendInput", return_value=0),
+            patch.object(app.ctypes, "get_last_error", return_value=0),
+        ):  # noqa: SIM117
             with self.assertRaisesRegex(OSError, "blocked"):
                 app._send_input_event(event, "blocked")
 
     def test_send_input_uses_windows_error_code(self):
         event = app._key_input("A")
-        with patch.object(app.user32, "SendInput", return_value=0), patch.object(app.ctypes, "get_last_error", return_value=5), patch.object(app.ctypes, "WinError", side_effect=OSError("access denied")):  # noqa: SIM117
+        with (
+            patch.object(app.user32, "SendInput", return_value=0),
+            patch.object(app.ctypes, "get_last_error", return_value=5),
+            patch.object(app.ctypes, "WinError", side_effect=OSError("access denied")),
+        ):  # noqa: SIM117
             with self.assertRaisesRegex(OSError, "access denied"):
                 app._send_input_event(event, "fallback")
 
@@ -261,11 +279,13 @@ class Win32BoundaryTests(unittest.TestCase):
             buffer.value = r"C:\Games\Example.exe"
             return 1
 
-        with patch.object(app.user32, "GetForegroundWindow", return_value=1), \
-             patch.object(app.user32, "GetWindowThreadProcessId", side_effect=set_process_id), \
-             patch.object(app.kernel32, "OpenProcess", return_value=42), \
-             patch.object(app.kernel32, "QueryFullProcessImageNameW", side_effect=set_image_path), \
-             patch.object(app.kernel32, "CloseHandle") as close_handle:
+        with (
+            patch.object(app.user32, "GetForegroundWindow", return_value=1),
+            patch.object(app.user32, "GetWindowThreadProcessId", side_effect=set_process_id),
+            patch.object(app.kernel32, "OpenProcess", return_value=42),
+            patch.object(app.kernel32, "QueryFullProcessImageNameW", side_effect=set_image_path),
+            patch.object(app.kernel32, "CloseHandle") as close_handle,
+        ):
             self.assertEqual(app.foreground_process_path(), r"c:\games\example.exe")
         close_handle.assert_called_once_with(42)
 
@@ -280,7 +300,9 @@ class ControllerTestCase(unittest.TestCase):
         self.environment_patch = patch.dict(os.environ, {"APPDATA": self.app_data.name})
         self.environment_patch.start()
         self.addCleanup(self.environment_patch.stop)
-        self.worker_patch = patch.object(app.SkillController, "_hotkey_worker", lambda _self, _specs: None)
+        self.worker_patch = patch.object(
+            app.SkillController, "_hotkey_worker", lambda _self, _specs: None
+        )
         self.worker_patch.start()
         self.addCleanup(self.worker_patch.stop)
         try:
@@ -289,17 +311,213 @@ class ControllerTestCase(unittest.TestCase):
             self.skipTest(f"Tk is unavailable: {error}")
         self.addCleanup(self._destroy_root)
         self.controller = app.SkillController(self.root)
-        self.controller.game_path = r"c:\games\example.exe"
+        game = Path(self.app_data.name) / "Fixture.exe"
+        game.touch()
+        self.controller.game_path = app.normalize_game_path(str(game))
         self.root.update()
+
+    def test_workspace_tabs_keep_controls_in_reach(self):
+        c = self.controller
+        pages = c.workspace.tabs()
+        self.assertEqual(len(pages), 3)
+        self.assertEqual(c.workspace.select(), pages[0])
+        self.assertTrue(c.game_button.winfo_ismapped())
+        self.assertTrue(c.skill_canvas.winfo_ismapped())
+        self.assertFalse(c.interval_entry.winfo_viewable())
+        for page in pages:
+            c.workspace.select(page)
+            self.root.update()
+            self.assertTrue(c.toggle_button.winfo_ismapped())
+            self.assertTrue(c.stop_button.winfo_ismapped())
+        self.assertTrue(c.releases_button.winfo_ismapped())
+        c.toggle_language()
+        self.assertEqual(
+            [c.workspace.tab(p, "text") for p in pages], ["Skills", "Settings", "About"]
+        )
+        with patch.object(app.webbrowser, "open", return_value=True) as launch:
+            c._open_releases()
+            launch.assert_called_once_with(
+                "https://github.com/phangiakhanhdev01/Auto-Skill/releases"
+            )
+
+    def test_ready_update_requires_click_and_cancel_keeps_running(self):
+        c = self.controller
+        c.update_offer = app.portable_update.Offer("1.1.5", 5, "0" * 64)
+        c.update_package = Path(self.app_data.name) / "test-package.exe"
+        c._set_update_state("ready", c.update_offer.version)
+        self.root.update()
+        self.assertTrue(c.update_notice.winfo_viewable())
+        c._show_update_page()
+        self.root.update()
+        self.assertTrue(c.install_update_button.winfo_viewable())
+        self.assertEqual(c.workspace.select(), str(c.about_page))
+        c.key_gap.set("90")
+        with (
+            patch.object(app.portable_update, "prepare_install") as install,
+            patch.object(c, "_askyesnocancel", return_value=None),
+        ):
+            install.assert_not_called()
+            c._request_install()
+            install.assert_not_called()
+        self.assertTrue(self.root.winfo_exists())
+        self.assertFalse(c.update_intent)
+
+    def test_confirm_install_calls_helper_after_saving(self):
+        c = self.controller
+        c.update_offer = app.portable_update.Offer("1.1.5", 5, "0" * 64)
+        c.update_package = Path(self.app_data.name) / "test-package.exe"
+        with (
+            patch.object(c, "_save_settings", return_value=True) as save,
+            patch.object(self.root, "destroy") as destroy,
+            patch.object(app.portable_update, "clean_download"),
+            patch.object(app.portable_update, "prepare_install") as install,
+        ):
+
+            def verify(*args):
+                save.assert_called_once()
+                destroy.assert_not_called()
+
+            install.side_effect = verify
+            c._request_install()
+            install.assert_called_once_with(Path(sys.executable), c.update_package, c.update_offer)
+            destroy.assert_called_once()
+
+    def test_invalid_timing_selects_settings_tab(self):
+        c = self.controller
+        with patch.object(c, "_showerror"):
+            c._show_field_error(c.interval_entry, "Invalid", "Invalid")
+        self.root.update()
+        self.assertEqual(c.workspace.select(), c.workspace.tabs()[1])
+        self.assertTrue(c.interval_entry.winfo_ismapped())
+
+    def test_skill_checkbox_has_keyboard_focus_ring(self):
+        checkbox = self.controller.skill_row_controls[0][0]
+        self.assertGreaterEqual(int(checkbox.cget("highlightthickness")), 2)
+        self.assertNotEqual(checkbox.cget("highlightcolor"), checkbox.cget("highlightbackground"))
+
+    def test_adding_skill_reveals_and_focuses_last_skill(self):
+        controller = self.controller
+        with (
+            patch.object(controller, "_reveal_skill_row") as reveal,
+            patch.object(app.ttk.Combobox, "focus_set") as focus,
+        ):
+            self.assertTrue(controller.add_skill())
+            self.root.update_idletasks()
+        reveal.assert_any_call(len(controller.enabled) - 1)
+        focus.assert_called_once()
+
+    def test_add_skill_button_is_labeled_in_both_languages(self):
+        self.controller.language = "vi"
+        self.controller._apply_language()
+        self.assertEqual(self.controller.add_skill_button.button_text, "Thêm ô")
+        self.controller.toggle_language()
+        self.assertEqual(self.controller.add_skill_button.button_text, "Add slot")
+
+    def test_long_dialog_message_scrolls_on_short_work_area(self):
+        controller = self.controller
+        observed = {}
+
+        def inspect(dialog):
+            widgets = list(self._dialog_descendants(dialog))
+            scrollbars = [w for w in widgets if isinstance(w, app.ttk.Scrollbar)]
+            observed["scrollbar"] = bool(scrollbars)
+            dialog.destroy()
+
+        with patch.object(app, "_dialog_work_area", return_value=(0, 0, 400, 310)):
+            self._when_dialog_ready(inspect)
+            controller._showinfo("Message", "Long message " * 100)
+        self.assertTrue(observed["scrollbar"])
+
+    def test_start_focuses_bad_interval_after_error(self):
+        controller = self.controller
+        controller.interval.set("bad")
+        with (
+            patch.object(controller, "_showerror"),
+            patch.object(app.tk.Entry, "focus_set") as focus,
+        ):
+            controller.start()
+        focus.assert_called_once()
+
+    def test_auto_calculate_names_and_reveals_first_invalid_cooldown(self):
+        controller = self.controller
+        controller.cooldowns[1].set("bad")
+        controller.cooldowns[2].set("nan")
+        with (
+            patch.object(controller, "_showerror") as error,
+            patch.object(controller, "_reveal_skill_row") as reveal,
+            patch.object(app.tk.Entry, "focus_set") as focus,
+        ):
+            self.assertFalse(controller.auto_configure())
+        self.assertIn("2", error.call_args.args[1])
+        reveal.assert_called_once_with(1)
+        focus.assert_called_once()
+
+    def test_auto_calculate_focuses_later_duplicate_key(self):
+        controller = self.controller
+        controller.skill_keys[3].set(controller.skill_keys[0].get())
+        with (
+            patch.object(controller, "_showerror") as error,
+            patch.object(controller, "_reveal_skill_row") as reveal,
+            patch.object(controller.skill_key_combos[3], "focus_set") as focus,
+        ):
+            self.assertFalse(controller.auto_configure())
+        error.assert_called_once()
+        reveal.assert_called_once_with(3)
+        focus.assert_called_once()
+
+    def test_rounded_button_resizes_after_text_changes(self):
+        button = self.controller.language_button
+        width = button.winfo_reqwidth()
+        button.configure(text="A much longer label")
+        self.root.update_idletasks()
+        self.assertGreater(button.winfo_reqwidth(), width)
+
+    def test_modal_geometry_respects_negative_monitor_work_area(self):
+        width, height, x, y = app._fit_dialog_geometry(
+            (-300, 250, 480, 660), (-500, 100, 0, 600), (520, 180)
+        )
+        self.assertLessEqual(x + width, 0)
+        self.assertLessEqual(y + height, 600)
+        self.assertGreaterEqual(x, -500)
+        self.assertGreaterEqual(y, 100)
 
     def test_start_without_explicit_game_selection_is_blocked(self):
         controller = self.controller
         controller.game_path = ""
-        with patch.object(controller, "_showerror") as error, patch.object(controller, "_tick") as tick:
+        with (
+            patch.object(controller, "_showerror") as error,
+            patch.object(controller, "_tick") as tick,
+        ):
             controller.start()
         self.assertFalse(controller.running)
         self.assertEqual(error.call_count, 1)
         tick.assert_not_called()
+
+    def test_start_rejects_missing_selected_exe(self):
+        controller = self.controller
+        Path(controller.game_path).unlink()
+        with (
+            patch.object(controller, "_showerror") as error,
+            patch.object(controller, "_tick") as tick,
+        ):
+            controller.start()
+        self.assertFalse(controller.running)
+        error.assert_called_once()
+        tick.assert_not_called()
+
+    def test_game_picker_save_failure_keeps_previous_target(self):
+        controller = self.controller
+        before = controller.game_path
+        chosen = Path(self.app_data.name) / "Other.exe"
+        chosen.touch()
+        with (
+            patch.object(controller, "_pick_game_path", return_value=str(chosen)),
+            patch.object(controller, "_save_settings", return_value=False),
+            patch.object(controller, "_showerror") as error,
+        ):
+            controller._choose_game()
+        self.assertEqual(controller.game_path, before)
+        error.assert_called_once()
 
     def test_game_picker_saves_path_and_cancel_preserves_selection(self):
         controller = self.controller
@@ -328,11 +546,17 @@ class ControllerTestCase(unittest.TestCase):
         failures = []
 
         def interact():
-            dialog = next(widget for widget in self.root.winfo_children() if isinstance(widget, tk.Toplevel))
+            dialog = next(
+                widget for widget in self.root.winfo_children() if isinstance(widget, tk.Toplevel)
+            )
             try:
                 widgets = list(controller._walk_widgets(dialog))
                 table = next(widget for widget in widgets if isinstance(widget, app.ttk.Treeview))
-                buttons = {widget.cget("text"): widget for widget in widgets if isinstance(widget, app.ttk.Button)}
+                buttons = {
+                    widget.cget("text"): widget
+                    for widget in widgets
+                    if isinstance(widget, app.ttk.Button)
+                }
                 self.assertFalse(table.get_children())
                 self.assertTrue(buttons[controller._tr("Chọn")].instate(["disabled"]))
                 buttons[controller._tr("Làm mới")].invoke()
@@ -342,19 +566,21 @@ class ControllerTestCase(unittest.TestCase):
                 self.assertFalse(table.get_children())
                 search.delete(0, tk.END)
                 search.insert(0, "SAMPLE.EXE")
-                row, = table.get_children()
+                (row,) = table.get_children()
                 self.assertEqual(table.item(row)["values"][0], "Sample Window")
                 table.selection_set(row)
                 table.event_generate("<<TreeviewSelect>>")
                 self.assertTrue(buttons[controller._tr("Chọn")].instate(["!disabled"]))
                 buttons[controller._tr("Chọn")].invoke()
-            except BaseException as error:
+            # Forward callback failures to the test instead of leaving the modal open.
+            except BaseException as error:  # noqa: BLE001
                 failures.append(error)
                 dialog.destroy()
 
-        with patch.object(app, "list_game_windows", side_effect=[[], [choice, other]]), patch.object(
-            app, "resolve_game_window", return_value=path
-        ) as resolve:
+        with (
+            patch.object(app, "list_game_windows", side_effect=[[], [choice, other]]),
+            patch.object(app, "resolve_game_window", return_value=path) as resolve,
+        ):
             self.root.after(50, interact)
             controller._choose_game()
 
@@ -369,11 +595,15 @@ class ControllerTestCase(unittest.TestCase):
         seen = []
 
         def interact():
-            dialog = next(widget for widget in self.root.winfo_children() if isinstance(widget, tk.Toplevel))
+            dialog = next(
+                widget for widget in self.root.winfo_children() if isinstance(widget, tk.Toplevel)
+            )
             try:
                 button = next(
-                    widget for widget in controller._walk_widgets(dialog)
-                    if isinstance(widget, app.ttk.Button) and widget.cget("text") == controller._tr("Chọn tệp EXE")
+                    widget
+                    for widget in controller._walk_widgets(dialog)
+                    if isinstance(widget, app.ttk.Button)
+                    and widget.cget("text") == controller._tr("Chọn tệp EXE")
                 )
                 button.invoke()
                 seen.append(dialog.winfo_exists())
@@ -381,9 +611,10 @@ class ControllerTestCase(unittest.TestCase):
                 if dialog.winfo_exists():
                     dialog.destroy()
 
-        with patch.object(app, "list_game_windows", return_value=[]), patch.object(
-            app.filedialog, "askopenfilename", return_value=""
-        ) as browse:
+        with (
+            patch.object(app, "list_game_windows", return_value=[]),
+            patch.object(app.filedialog, "askopenfilename", return_value="") as browse,
+        ):
             self.root.after(50, interact)
             controller._choose_game()
 
@@ -399,6 +630,7 @@ class ControllerTestCase(unittest.TestCase):
         self.assertEqual(str(controller.profile_menu_button.cget("takefocus")), "1")
 
         menu = controller.profile_menu
+
         def labels():
             return [
                 menu.entrycget(index, "label")
@@ -467,9 +699,13 @@ class ControllerTestCase(unittest.TestCase):
         self.root.geometry("480x660")
         self.root.update_idletasks()
 
+        controller.workspace.select(controller.workspace.tabs()[1])
+        self.root.update()
+
         def verify(repeat_text, gap_text, cooldown_text):
             labels = [
-                widget for widget in controller._walk_widgets(self.root)
+                widget
+                for widget in controller._walk_widgets(self.root)
                 if isinstance(widget, tk.Label)
             ]
             repeat = next((label for label in labels if label.cget("text") == repeat_text), None)
@@ -478,8 +714,11 @@ class ControllerTestCase(unittest.TestCase):
             self.assertIsNotNone(gap, gap_text)
             self.assertEqual(controller.skill_header_labels[-1].cget("text"), cooldown_text)
             self.assertEqual(
-                [label.grid_info()["row"] for label in labels
-                 if label.master is repeat.master and label.cget("text") == "ms"],
+                [
+                    label.grid_info()["row"]
+                    for label in labels
+                    if label.master is repeat.master and label.cget("text") == "ms"
+                ],
                 [0, 1],
             )
             right_edge = self.root.winfo_rootx() + self.root.winfo_width()
@@ -496,7 +735,8 @@ class ControllerTestCase(unittest.TestCase):
         c = self.controller
         c._set_runtime_state("waiting")
         wait_message = next(
-            source for source, english in app.ENGLISH_TEXT.items()
+            source
+            for source, english in app.ENGLISH_TEXT.items()
             if english == "Waiting for game · Bring the selected game to the foreground"
         )
         c._set_status(wait_message)
@@ -638,7 +878,9 @@ class ControllerTestCase(unittest.TestCase):
         self.assertFalse(controller._persist_profile(name))
         self.assertEqual(controller.settings_path.read_bytes(), external)
         self.assertEqual(controller.profiles[name], original)
-        self.assertEqual(json.loads(controller.profiles_path.read_bytes())["profiles"][name], original)
+        self.assertEqual(
+            json.loads(controller.profiles_path.read_bytes())["profiles"][name], original
+        )
 
     def _destroy_root(self):
         try:
@@ -658,9 +900,15 @@ class ControllerTestCase(unittest.TestCase):
 
     def _respond_to_dialog(self, action, text=None):
         def respond():
-            dialog = next(widget for widget in self.root.winfo_children() if isinstance(widget, tk.Toplevel))
+            dialog = next(
+                widget for widget in self.root.winfo_children() if isinstance(widget, tk.Toplevel)
+            )
             if text is not None:
-                entry = next(widget for widget in self._dialog_descendants(dialog) if isinstance(widget, tk.Entry))
+                entry = next(
+                    widget
+                    for widget in self._dialog_descendants(dialog)
+                    if isinstance(widget, tk.Entry)
+                )
                 entry.delete(0, tk.END)
                 entry.insert(0, text)
             button_text = app.DIALOG_BUTTON_LABELS[action][self.controller.language]
@@ -773,23 +1021,28 @@ class ControllerTestCase(unittest.TestCase):
         self.assertEqual(self.controller.profiles[active_name]["interval"], "500")
         self.assertEqual(self.controller.interval.get(), "2000")
 
-    def test_rename_discards_unsaved_changes_only_after_confirmation(self):
+    def test_rename_keeps_unsaved_changes_without_confirmation(self):
         old_name = self.controller.active_profile_name
         self.controller.interval.set("500")
-        with patch.object(self.controller, "_askstring", return_value="Renamed"), patch.object(
-            self.controller, "_askyesnocancel", return_value=False
+        with (
+            patch.object(self.controller, "_askstring", return_value="Renamed"),
+            patch.object(self.controller, "_askyesnocancel", return_value=False) as ask,
         ):
             self.assertTrue(self.controller.rename_active_profile())
 
+        ask.assert_not_called()
         self.assertNotIn(old_name, self.controller.profiles)
         self.assertEqual(self.controller.profiles["Renamed"]["interval"], "1000")
-        self.assertEqual(self.controller.interval.get(), "1000")
+        self.assertEqual(self.controller.interval.get(), "500")
 
     def test_save_as_overwrite_can_be_declined(self):
-        self.controller.profiles["Existing"] = copy.deepcopy(self.controller._profile_from_current())
+        self.controller.profiles["Existing"] = copy.deepcopy(
+            self.controller._profile_from_current()
+        )
         original = copy.deepcopy(self.controller.profiles["Existing"])
-        with patch.object(self.controller, "_askstring", return_value="Existing"), patch.object(
-            self.controller, "_askyesno", return_value=False
+        with (
+            patch.object(self.controller, "_askstring", return_value="Existing"),
+            patch.object(self.controller, "_askyesno", return_value=False),
         ):
             self.assertFalse(self.controller.save_profile_as())
         self.assertEqual(self.controller.profiles["Existing"], original)
@@ -797,15 +1050,19 @@ class ControllerTestCase(unittest.TestCase):
     def test_save_as_cancel_invalid_name_and_confirmed_overwrite(self):
         with patch.object(self.controller, "_askstring", return_value=None):
             self.assertFalse(self.controller.save_profile_as())
-        with patch.object(self.controller, "_askstring", return_value=""), patch.object(
-            self.controller, "_showerror"
-        ) as showerror:
+        with (
+            patch.object(self.controller, "_askstring", return_value=""),
+            patch.object(self.controller, "_showerror") as showerror,
+        ):
             self.assertFalse(self.controller.save_profile_as())
         showerror.assert_called_once()
 
-        self.controller.profiles["Existing"] = copy.deepcopy(self.controller._profile_from_current())
-        with patch.object(self.controller, "_askstring", return_value="Existing"), patch.object(
-            self.controller, "_askyesno", return_value=True
+        self.controller.profiles["Existing"] = copy.deepcopy(
+            self.controller._profile_from_current()
+        )
+        with (
+            patch.object(self.controller, "_askstring", return_value="Existing"),
+            patch.object(self.controller, "_askyesno", return_value=True),
         ):
             self.assertTrue(self.controller.save_profile_as())
         self.assertEqual(self.controller.active_profile_name, "Existing")
@@ -839,8 +1096,12 @@ class ControllerTestCase(unittest.TestCase):
         controller.language = "en"
         controller._apply_language()
         arrays = (
-            controller.enabled, controller.skill_groups, controller.skill_keys,
-            controller.cooldowns, controller.skill_modes, controller.skill_next_press_at,
+            controller.enabled,
+            controller.skill_groups,
+            controller.skill_keys,
+            controller.cooldowns,
+            controller.skill_modes,
+            controller.skill_next_press_at,
             controller.cooldown_values,
         )
         controller.cooldowns[1].set("20")
@@ -855,7 +1116,9 @@ class ControllerTestCase(unittest.TestCase):
         persisted = json.loads(controller.settings_path.read_bytes())
         self.assertEqual(persisted["skill_keys"], [value.get() for value in expected[2]])
         controller._set_run_configuration_locked(True)
-        self.assertTrue(all(button.cget("state") == tk.DISABLED for button in controller.remove_skill_buttons))
+        self.assertTrue(
+            all(button.cget("state") == tk.DISABLED for button in controller.remove_skill_buttons)
+        )
         controller._set_run_configuration_locked(False)
         while len(controller.enabled) > 1:
             controller.remove_skill_buttons[0].invoke()
@@ -892,7 +1155,9 @@ class ControllerTestCase(unittest.TestCase):
         self.controller._skill_group_changed(0)
         key = self.controller._canonical_text(self.controller.skill_keys[0].get())
         self.assertEqual(key, "Chuột trái")
-        self.assertEqual(self.controller._profile_from_current()["skills"][0]["group"], app.KEY_TO_GROUP[key])
+        self.assertEqual(
+            self.controller._profile_from_current()["skills"][0]["group"], app.KEY_TO_GROUP[key]
+        )
         self.controller.toggle_language()
         self.assertEqual(self.controller._canonical_text(self.controller.skill_keys[0].get()), key)
 
@@ -904,8 +1169,13 @@ class ControllerTestCase(unittest.TestCase):
         self.assertEqual(self.controller.profile_name.get(), self.controller.active_profile_name)
 
     def test_rename_rejects_duplicate_profile_name(self):
-        self.controller.profiles["Existing"] = copy.deepcopy(self.controller._profile_from_current())
-        with patch.object(self.controller, "_askstring", return_value="Existing"), patch.object(self.controller, "_showerror") as showerror:
+        self.controller.profiles["Existing"] = copy.deepcopy(
+            self.controller._profile_from_current()
+        )
+        with (
+            patch.object(self.controller, "_askstring", return_value="Existing"),
+            patch.object(self.controller, "_showerror") as showerror,
+        ):
             self.assertFalse(self.controller.rename_active_profile())
         showerror.assert_called_once()
         self.assertIn(self.controller.active_profile_name, self.controller.profiles)
@@ -915,9 +1185,11 @@ class ControllerTestCase(unittest.TestCase):
         with patch.object(self.controller, "_askstring", return_value=None):
             self.assertFalse(self.controller.rename_active_profile())
 
-        with patch.object(self.controller, "_askstring", return_value="Renamed"), patch.object(
-            self.controller, "_save_profiles", side_effect=[False, True]
-        ), patch.object(self.controller, "_save_settings", return_value=True):
+        with (
+            patch.object(self.controller, "_askstring", return_value="Renamed"),
+            patch.object(self.controller, "_save_profiles", side_effect=[False, True]),
+            patch.object(self.controller, "_save_settings", return_value=True),
+        ):
             self.assertFalse(self.controller.rename_active_profile())
         self.assertEqual(self.controller.active_profile_name, old_name)
         self.assertIn(old_name, self.controller.profiles)
@@ -950,7 +1222,10 @@ class ControllerTestCase(unittest.TestCase):
         self.controller.profiles["Other"] = copy.deepcopy(self.controller._profile_from_current())
         self.controller.profile_name.set("Other")
         before = copy.deepcopy(self.controller.profiles)
-        with patch.object(self.controller, "_askyesno", return_value=True), patch.object(self.controller, "_save_profiles", return_value=False):
+        with (
+            patch.object(self.controller, "_askyesno", return_value=True),
+            patch.object(self.controller, "_save_profiles", return_value=False),
+        ):
             self.assertFalse(self.controller.delete_selected_profile())
         self.assertEqual(self.controller.profiles, before)
         self.assertEqual(self.controller.profile_name.get(), self.controller.active_profile_name)
@@ -961,10 +1236,12 @@ class ControllerTestCase(unittest.TestCase):
         replacement["interval"] = "2000"
         self.controller.profiles["Replacement"] = replacement
         self.controller.interval.set("500")
-        with patch.object(self.controller, "_askyesno", return_value=True), patch.object(
-            self.controller, "_askyesnocancel", return_value=False
+        with (
+            patch.object(self.controller, "_askyesno", return_value=True),
+            patch.object(self.controller, "_askyesnocancel", return_value=False) as ask,
         ):
             self.assertTrue(self.controller.delete_selected_profile())
+        ask.assert_not_called()
         self.assertNotIn(active_name, self.controller.profiles)
         self.assertEqual(self.controller.active_profile_name, "Replacement")
         self.assertEqual(self.controller.interval.get(), "2000")
@@ -1080,12 +1357,51 @@ class ControllerTestCase(unittest.TestCase):
                 self.controller.start()
             showerror.assert_called_once()
 
+    def test_close_stops_and_releases_before_prompt_can_discard_draft(self):
+        controller = self.controller
+        controller.interval.set("500")
+        controller.running = True
+        controller.held_skill_keys[0] = "1"
+
+        def discard(*args, **kwargs):
+            self.assertFalse(controller.running)
+            self.assertEqual(controller.held_skill_keys, {})
+            controller.start()
+            self.assertFalse(controller.running)
+            return False
+
+        with (
+            patch.object(app, "release_key") as release,
+            patch.object(controller, "_askyesnocancel", side_effect=discard),
+        ):
+            controller.close()
+
+        release.assert_called_once_with("1")
+
+    def test_toggle_labels_use_start_and_stop(self):
+        controller = self.controller
+        self.assertIn("BẮT ĐẦU", controller.toggle_button.button_text)
+        with patch.object(controller, "_tick"):
+            controller.start()
+        self.assertIn("DỪNG", controller.toggle_button.button_text)
+        self.assertNotIn("TẠM", controller.toggle_button.button_text)
+        controller.stop()
+        self.assertIn("BẮT ĐẦU", controller.toggle_button.button_text)
+        controller.toggle_language()
+        self.assertIn("START", controller.toggle_button.button_text)
+        with patch.object(controller, "_tick"):
+            controller.start()
+        self.assertTrue(controller.toggle_button.button_text.startswith("STOP ·"))
+        controller.stop()
+        self.assertTrue(controller.toggle_button.button_text.startswith("START ·"))
+
     def test_close_saves_unsaved_profile_before_destroying(self):
         self.controller.interval.set("500")
         active_name = self.controller.active_profile_name
-        with patch.object(self.controller, "_askyesnocancel", return_value=True), patch.object(
-            self.root, "destroy", wraps=self.root.destroy
-        ) as destroy:
+        with (
+            patch.object(self.controller, "_askyesnocancel", return_value=True),
+            patch.object(self.root, "destroy", wraps=self.root.destroy) as destroy,
+        ):
             self.controller.close()
         destroy.assert_called_once()
         self.assertEqual(self.controller.profiles[active_name]["interval"], "500")
@@ -1105,13 +1421,17 @@ class ControllerTestCase(unittest.TestCase):
         }
         self.controller._showinfo = Mock()
         self.controller._showerror = Mock()
-        self.controller.hotkey_events.put(("applied", requested, [app.HOTKEY_TOGGLE, app.HOTKEY_STOP]))
+        self.controller.hotkey_events.put(
+            ("applied", requested, [app.HOTKEY_TOGGLE, app.HOTKEY_STOP])
+        )
         self.controller._poll_hotkeys()
         self.assertEqual(self.controller.hotkey_specs, requested)
         self.assertEqual(self.controller.registered_hotkeys, [app.HOTKEY_TOGGLE, app.HOTKEY_STOP])
         self.controller._showinfo.assert_called_once()
 
-        self.controller.hotkey_events.put(("apply_failed", (app.HOTKEY_TOGGLE, 1409), requested, original, None, []))
+        self.controller.hotkey_events.put(
+            ("apply_failed", (app.HOTKEY_TOGGLE, 1409), requested, original, None, [])
+        )
         self.controller._poll_hotkeys()
         self.assertEqual(self.controller.hotkey_specs, original)
         self.assertEqual(self.controller._current_hotkey_specs(), original)
@@ -1155,7 +1475,10 @@ class ControllerTestCase(unittest.TestCase):
             app.HOTKEY_STOP: ("Ctrl+Shift", "F12"),
         }
         controller.hotkey_events.put(("applied", specs, list(specs)))
-        with patch.object(controller, "_showinfo") as info, patch.object(controller, "_showerror") as error:
+        with (
+            patch.object(controller, "_showinfo") as info,
+            patch.object(controller, "_showerror") as error,
+        ):
             controller._poll_hotkeys()
 
         saved = json.loads(controller.settings_path.read_text(encoding="utf-8"))
@@ -1163,7 +1486,9 @@ class ControllerTestCase(unittest.TestCase):
         self.assertEqual((saved["stop_modifier"], saved["stop_key"]), specs[app.HOTKEY_STOP])
         error.assert_not_called()
         info.assert_called_once()
-        self.assertEqual(controller._tr(info.call_args.args[1]), "The new hotkeys are active and saved.")
+        self.assertEqual(
+            controller._tr(info.call_args.args[1]), "The new hotkeys are active and saved."
+        )
 
     def test_hotkey_poll_reports_initial_registration_result(self):
         self.controller.hotkey_events.put(("registered", [app.HOTKEY_TOGGLE, app.HOTKEY_STOP]))
@@ -1194,7 +1519,9 @@ class ControllerTestCase(unittest.TestCase):
         original = controller.settings_path.read_bytes()
         controller.language = "en"
         self._respond_to_dialog("stay")
-        with patch.object(app, "_write_json_atomically", side_effect=PermissionError("write blocked")):
+        with patch.object(
+            app, "_write_json_atomically", side_effect=PermissionError("write blocked")
+        ):
             controller.close()
         self.assertTrue(self.root.winfo_exists())
         self.assertFalse(controller.hotkey_stop_event.is_set())
@@ -1211,7 +1538,11 @@ class ControllerTestCase(unittest.TestCase):
         self.assertTrue(self.root.winfo_exists())
 
     def test_close_does_not_destroy_window_if_release_is_unresolved(self):
-        with patch.object(self.controller, "stop", side_effect=lambda: setattr(self.controller, "pending_release_keys", {0: "1"})):
+        with patch.object(
+            self.controller,
+            "stop",
+            side_effect=lambda: setattr(self.controller, "pending_release_keys", {0: "1"}),
+        ):
             self.controller.close()
         self.assertTrue(self.root.winfo_exists())
 
@@ -1237,7 +1568,7 @@ class ControllerTestCase(unittest.TestCase):
         self.assertTrue(self.controller.save_profile_as())
         self.assertIn("Arena copy", self.controller.profiles)
 
-        self._respond_to_dialog("yes")
+        self._respond_to_dialog("delete")
         self.assertTrue(self.controller.delete_selected_profile())
         self.assertNotIn("Arena copy", self.controller.profiles)
 
@@ -1263,9 +1594,14 @@ class ControllerTestCase(unittest.TestCase):
         deadline = time.monotonic() + 3
 
         def find_dialog():
-            dialog = next((w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)), None)
-            if (dialog is not None and dialog.grab_current() is dialog
-                    and dialog.focus_lastfor() is not dialog):
+            dialog = next(
+                (w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)), None
+            )
+            if (
+                dialog is not None
+                and dialog.grab_current() is dialog
+                and dialog.focus_lastfor() is not dialog
+            ):
                 callback(dialog)
             elif time.monotonic() < deadline:
                 self.root.after(20, find_dialog)
@@ -1297,13 +1633,19 @@ class ControllerTestCase(unittest.TestCase):
         button.configure(state=tk.NORMAL)
         self.assertEqual(int(button.cget("takefocus")), 1)
 
-    def test_failed_save_dialog_focus_follows_visual_order_and_return_activates_focused_action(self):
+    def test_failed_save_dialog_focus_follows_visual_order_and_return_activates_focused_action(
+        self,
+    ):
         controller = self.controller
         observed = {}
 
         def operate_dialog(dialog):
-            buttons = [w for w in self._dialog_descendants(dialog) if isinstance(w, app.RoundedButton)]
-            observed["visual"] = [w.button_text for w in sorted(buttons, key=lambda w: w.winfo_rootx())]
+            buttons = [
+                w for w in self._dialog_descendants(dialog) if isinstance(w, app.RoundedButton)
+            ]
+            observed["visual"] = [
+                w.button_text for w in sorted(buttons, key=lambda w: w.winfo_rootx())
+            ]
             focus = dialog.focus_lastfor()
             observed["initial"] = getattr(focus, "button_text", None)
             next_focus = focus.tk_focusNext()
@@ -1346,7 +1688,9 @@ class ControllerTestCase(unittest.TestCase):
                         dialog.destroy()
 
                 self._when_dialog_ready(operate_dialog)
-                with patch.object(app, "_write_json_atomically", side_effect=PermissionError("write blocked")):
+                with patch.object(
+                    app, "_write_json_atomically", side_effect=PermissionError("write blocked")
+                ):
                     controller.close()
                 self.assertTrue(self.root.winfo_exists())
                 self.assertFalse(controller.hotkey_stop_event.is_set())
@@ -1365,7 +1709,9 @@ class ControllerTestCase(unittest.TestCase):
         modal.assert_called_once()
         _title, message, actions = modal.call_args.args
         self.assertIn("Reopen the app", controller._tr(message))
-        self.assertEqual(actions, (("stay", "stay"), ("quit_without_saving", "quit_without_saving")))
+        self.assertEqual(
+            actions, (("stay", "stay"), ("quit_without_saving", "quit_without_saving"))
+        )
         self.assertEqual(controller.settings_path.read_bytes(), changed)
         self.assertFalse(controller.hotkey_stop_event.is_set())
 
@@ -1392,7 +1738,9 @@ class ControllerTestCase(unittest.TestCase):
         self.assertEqual(len(self.controller.enabled), app.DEFAULT_SKILL_COUNT)
         self.assertEqual(self.controller.interval.get(), "1000")
         self.assertEqual(self.controller.key_gap.get(), "80")
-        self.assertEqual(self.controller._current_hotkey_specs()[app.HOTKEY_TOGGLE], ("Ctrl+Alt", "F6"))
+        self.assertEqual(
+            self.controller._current_hotkey_specs()[app.HOTKEY_TOGGLE], ("Ctrl+Alt", "F6")
+        )
 
 
 class SchedulerTests(unittest.TestCase):
@@ -1402,6 +1750,8 @@ class SchedulerTests(unittest.TestCase):
         controller.choosing_game = False
         controller.stopping = False
         controller.closing = False
+        controller.update_intent = False
+        controller.update_package = None
         controller.runtime_state = "stopped"
         controller.runtime_state_label = Mock()
         controller.language = "en"
@@ -1423,30 +1773,52 @@ class SchedulerTests(unittest.TestCase):
         controller.release_after_id = None
         controller.root = Mock()
         controller._set_status = Mock()
-        controller._release_held_skills = app.SkillController._release_held_skills.__get__(controller)
-        controller._retry_pending_releases = app.SkillController._retry_pending_releases.__get__(controller)
+        controller._release_held_skills = app.SkillController._release_held_skills.__get__(
+            controller
+        )
+        controller._retry_pending_releases = app.SkillController._retry_pending_releases.__get__(
+            controller
+        )
         return controller
 
     def test_runtime_state_is_independent_of_feedback_and_tracks_focus(self):
         controller = self._controller()
         controller.language = "en"
+        controller.update_intent = False
+        controller.update_package = None
         controller.runtime_state = "stopped"
         controller.runtime_state_label = Mock()
         controller._render_runtime_state()
-        self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Stopped")
+        self.assertEqual(
+            controller.runtime_state_label.configure.call_args.kwargs["text"], "Stopped"
+        )
 
-        with patch.object(app, "foreground_process_path", return_value=r"c:\games\example.exe") as foreground, patch.object(app, "release_key"):
+        with (
+            patch.object(
+                app, "foreground_process_path", return_value=r"c:\games\example.exe"
+            ) as foreground,
+            patch.object(app, "release_key"),
+        ):
             controller._tick()
-            self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Running")
+            self.assertEqual(
+                controller.runtime_state_label.configure.call_args.kwargs["text"], "Running"
+            )
             controller._set_status("Settings saved")
-            self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Running")
+            self.assertEqual(
+                controller.runtime_state_label.configure.call_args.kwargs["text"], "Running"
+            )
             foreground.return_value = r"c:\other\example.exe"
             controller._tick()
-            self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Waiting for selected game")
+            self.assertEqual(
+                controller.runtime_state_label.configure.call_args.kwargs["text"],
+                "Waiting for selected game",
+            )
 
         controller.language = "vi"
         controller._render_runtime_state()
-        self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Chờ game đã chọn")
+        self.assertEqual(
+            controller.runtime_state_label.configure.call_args.kwargs["text"], "Chờ game đã chọn"
+        )
 
     def test_runtime_state_shows_release_until_stop_cleanup_succeeds(self):
         controller = self._controller_for_stop_dialog()
@@ -1456,9 +1828,13 @@ class SchedulerTests(unittest.TestCase):
         controller._showerror = Mock()
         with patch.object(app, "release_key", side_effect=[OSError("blocked"), None]):
             controller.stop()
-            self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Releasing keys")
+            self.assertEqual(
+                controller.runtime_state_label.configure.call_args.kwargs["text"], "Releasing keys"
+            )
             controller.root.after.call_args.args[1]()
-            self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Stopped")
+            self.assertEqual(
+                controller.runtime_state_label.configure.call_args.kwargs["text"], "Stopped"
+            )
 
     def test_held_input_bounds_focus_poll_interval(self):
         controller = self._controller()
@@ -1470,7 +1846,10 @@ class SchedulerTests(unittest.TestCase):
     def test_held_input_releases_when_focus_is_lost(self):
         controller = self._controller()
         controller.skill_next_press_at = [float("inf")]
-        with patch.object(app, "foreground_process_path", return_value=r"c:\other\example.exe"), patch.object(app, "release_key") as release:
+        with (
+            patch.object(app, "foreground_process_path", return_value=r"c:\other\example.exe"),
+            patch.object(app, "release_key") as release,
+        ):
             controller._tick()
 
         release.assert_called_once_with("1")
@@ -1489,7 +1868,12 @@ class SchedulerTests(unittest.TestCase):
         controller.skill_modes = [Mock(get=Mock(return_value="Press"))]
         controller.interval_ms = 1000
 
-        with patch.object(app, "foreground_process_path", return_value=r"c:\games\example.exe"), patch.object(app, "press_key") as press, patch.object(app, "release_key") as release, patch.object(app.time, "sleep"):
+        with (
+            patch.object(app, "foreground_process_path", return_value=r"c:\games\example.exe"),
+            patch.object(app, "press_key") as press,
+            patch.object(app, "release_key") as release,
+            patch.object(app.time, "sleep"),
+        ):
             app.SkillController._dispatch_next_skill(controller)
 
         press.assert_called_once_with("A")
@@ -1508,7 +1892,11 @@ class SchedulerTests(unittest.TestCase):
         controller.skill_keys = [Mock(get=Mock(return_value="1"))]
         controller.skill_modes = [Mock(get=Mock(return_value="Hold"))]
 
-        with patch.object(app, "foreground_process_path", return_value=r"c:\games\example.exe"), patch.object(app, "press_key") as press, patch.object(app, "release_key") as release:
+        with (
+            patch.object(app, "foreground_process_path", return_value=r"c:\games\example.exe"),
+            patch.object(app, "press_key") as press,
+            patch.object(app, "release_key") as release,
+        ):
             app.SkillController._dispatch_next_skill(controller)
 
         press.assert_called_once_with("1")
@@ -1518,6 +1906,7 @@ class SchedulerTests(unittest.TestCase):
 
     def _controller_for_stop_dialog(self):
         controller = self._controller()
+        controller.game_path = app.normalize_game_path(sys.executable)
         controller.interval = Mock(get=Mock(return_value="1000"))
         controller.key_gap = Mock(get=Mock(return_value="80"))
         controller.skill_keys = [Mock(get=Mock(return_value="1"))]
@@ -1580,7 +1969,9 @@ class SchedulerTests(unittest.TestCase):
 
         controller.close()
 
-        self.assertIn(("quit_without_saving", "quit_without_saving"), controller._run_dialog.call_args.args[2])
+        self.assertIn(
+            ("quit_without_saving", "quit_without_saving"), controller._run_dialog.call_args.args[2]
+        )
         controller._save_settings.assert_called_once()
         controller.root.destroy.assert_called_once()
 
@@ -1592,7 +1983,10 @@ class SchedulerTests(unittest.TestCase):
             controller.toggle()
 
         controller._showerror = Mock(side_effect=run_modal_events)
-        with patch.object(app, "release_key", side_effect=[OSError("blocked"), None]), patch.object(app, "press_key") as press:
+        with (
+            patch.object(app, "release_key", side_effect=[OSError("blocked"), None]),
+            patch.object(app, "press_key") as press,
+        ):
             controller.stop()
 
         self.assertFalse(controller.running)
@@ -1634,7 +2028,12 @@ class SchedulerTests(unittest.TestCase):
         controller.toggle_button = Mock()
         controller._showerror = Mock()
 
-        with patch.object(app, "release_key", side_effect=[OSError("blocked"), OSError("blocked"), None]) as release, patch.object(app, "press_key") as press:
+        with (
+            patch.object(
+                app, "release_key", side_effect=[OSError("blocked"), OSError("blocked"), None]
+            ) as release,
+            patch.object(app, "press_key") as press,
+        ):
             controller.stop()
             self.assertFalse(controller.running)
             self.assertEqual(controller.pending_release_keys, {0: "1"})
@@ -1664,7 +2063,13 @@ class SchedulerTests(unittest.TestCase):
         controller.cooldown_values = [0.125, 0.0]
         controller.key_gap_ms = 125
 
-        with patch.object(app, "foreground_process_path", return_value=r"c:\games\example.exe"), patch.object(app, "press_key") as press, patch.object(app, "release_key"), patch.object(app.time, "sleep"), patch.object(app.time, "monotonic", return_value=10.0) as clock:
+        with (
+            patch.object(app, "foreground_process_path", return_value=r"c:\games\example.exe"),
+            patch.object(app, "press_key") as press,
+            patch.object(app, "release_key"),
+            patch.object(app.time, "sleep"),
+            patch.object(app.time, "monotonic", return_value=10.0) as clock,
+        ):
             controller._tick()
             gap_callback = controller.root.after.call_args_list[0].args[1]
             clock.return_value = 10.125
@@ -1721,6 +2126,66 @@ class HotkeyWorkerTests(unittest.TestCase):
         self.assertEqual(events[1][0], "apply_failed")
         self.assertEqual(events[1][3], initial)
         self.assertEqual(events[1][5], [])
+
+
+class CompactLayoutTests(unittest.TestCase):
+    def test_primary_controls_remain_reachable_at_large_text_scale(self):
+        with (
+            tempfile.TemporaryDirectory() as app_data,
+            patch.dict(os.environ, {"APPDATA": app_data}),
+            patch.object(app.SkillController, "_hotkey_worker", lambda *_args: None),
+            patch.object(app.SkillController, "_poll_hotkeys", lambda *_args: None),
+        ):
+            try:
+                root = tk.Tk()
+            except tk.TclError as error:
+                self.skipTest(f"Tk is unavailable: {error}")
+            self.addCleanup(root.destroy)
+            original_scaling = root.tk.call("tk", "scaling")
+            self.addCleanup(root.tk.call, "tk", "scaling", original_scaling)
+            root.tk.call("tk", "scaling", 192 / 72)
+            controller = app.SkillController(root)
+            root.geometry("480x660-5000+0")
+            for language in ("vi", "en"):
+                with self.subTest(language=language):
+                    controller.language = language
+                    controller._apply_language()
+                    root.update()
+                    controller.workspace.select(controller.workspace.tabs()[1])
+                    root.update()
+                    root.minsize(480, 360)
+                    root.geometry("480x360-5000+0")
+                    root.update()
+                    self.assertTrue(controller.main_scrollbar.winfo_ismapped())
+                    controller.main_canvas.yview_moveto(0)
+                    root.update()
+                    controller.apply_hotkeys_button.event_generate("<FocusIn>")
+                    root.update()
+                    self.assertGreater(controller.main_canvas.yview()[0], 0.0)
+                    button = controller.apply_hotkeys_button
+                    bottom = button.winfo_height()
+                    while button.master is not controller.main_canvas:
+                        bottom += button.winfo_y()
+                        button = button.master
+                    self.assertLessEqual(
+                        bottom,
+                        controller.main_canvas.canvasy(controller.main_canvas.winfo_height()),
+                    )
+                    timing_panel = controller.interval_entry.master
+                    for label in timing_panel.grid_slaves(column=0):
+                        self.assertGreaterEqual(label.winfo_width(), label.winfo_reqwidth())
+                    for button in (controller.toggle_button, controller.stop_button):
+                        self.assertTrue(button.winfo_ismapped())
+                        self.assertGreaterEqual(button.winfo_width(), button.winfo_reqwidth())
+                        self.assertGreaterEqual(button.winfo_height(), button.winfo_reqheight())
+                        self.assertLessEqual(
+                            button.winfo_rootx() + button.winfo_width(),
+                            root.winfo_rootx() + root.winfo_width(),
+                        )
+                        self.assertLessEqual(
+                            button.winfo_rooty() + button.winfo_height(),
+                            root.winfo_rooty() + root.winfo_height(),
+                        )
 
 
 if __name__ == "__main__":

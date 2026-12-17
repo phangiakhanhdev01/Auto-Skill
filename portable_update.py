@@ -1,0 +1,334 @@
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+REPO = "phangiakhanhdev01/Auto-Skill"
+ASSET = "AutoSkill.exe"
+PREVIEW_TAG = "v1.1.5-preview.1"
+API = f"https://api.github.com/repos/{REPO}/releases/latest"
+MAX_PACKAGE = 128 * 1024 * 1024
+MAX_METADATA = 1024 * 1024
+PACKAGE = "package.exe"
+WORKER = "worker.exe"
+PREFIX = ".auto-skill-update-"
+
+
+@dataclass(frozen=True)
+class Offer:
+    version: str
+    size: int
+    digest: str
+    release_tag: str | None = None
+
+    @property
+    def url(self):
+        tag = self.release_tag or f"v{self.version}"
+        return f"https://github.com/{REPO}/releases/download/{tag}/{ASSET}"
+
+
+def version_tuple(value):
+    if isinstance(value, str) and re.fullmatch(
+        r"(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}", value
+    ):
+        return tuple(map(int, value.split(".")))
+    return None
+
+
+def select_offer(data, current, *, preview_tag=None):
+    if not isinstance(data, dict):
+        raise ValueError("Invalid update listing")
+    tag = data.get("tag_name", "")
+    if preview_tag is not None:
+        if tag != preview_tag or not re.fullmatch(r"v[0-9.]+-preview\.[1-9][0-9]*", preview_tag):
+            return None
+        version = tag.split("-", 1)[0][1:]
+    else:
+        version = tag[1:] if isinstance(tag, str) and tag.startswith("v") else ""
+    latest, running = version_tuple(version), version_tuple(current)
+    if (
+        not latest
+        or not running
+        or latest <= running
+        or data.get("draft") is not False
+        or data.get("prerelease") is not (preview_tag is not None)
+    ):
+        return None
+    assets = data.get("assets")
+    if not isinstance(assets, list):
+        raise ValueError("Missing assets")
+    matches = [a for a in assets if isinstance(a, dict) and a.get("name") == ASSET]
+    if len(matches) != 1:
+        raise ValueError("Update package is missing or ambiguous")
+    asset = matches[0]
+    size, digest = asset.get("size"), asset.get("digest")
+    if (
+        asset.get("state") != "uploaded"
+        or type(size) is not int
+        or not 2 <= size <= MAX_PACKAGE
+        or not isinstance(digest, str)
+        or not re.fullmatch(r"sha256:[a-f0-9]{64}", digest)
+    ):
+        raise ValueError("Invalid update metadata")
+    return Offer(version, size, digest[7:], preview_tag)
+
+
+class ReleaseRedirects(HTTPRedirectHandler):
+    def __init__(self, hosts):
+        self.hosts = hosts
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        url = urlsplit(newurl)
+        if (
+            url.scheme != "https"
+            or url.hostname not in self.hosts
+            or url.port not in (None, 443)
+            or url.username is not None
+            or url.password is not None
+        ):
+            raise ValueError("Untrusted download redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def open_release(url, *, asset=False):
+    hosts = (
+        {"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+        if asset
+        else {"api.github.com"}
+    )
+    opener = build_opener(ReleaseRedirects(hosts))
+    return opener.open(Request(url, headers={"User-Agent": "Auto-Skill-Portable"}), timeout=12)
+
+
+def check_latest(current):
+    from urllib.error import HTTPError
+
+    try:
+        endpoint = (
+            f"https://api.github.com/repos/{REPO}/releases/tags/{PREVIEW_TAG}"
+            if PREVIEW_TAG
+            else API
+        )
+        with open_release(endpoint) as response:
+            payload = response.read(MAX_METADATA + 1)
+    except HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
+    if len(payload) > MAX_METADATA:
+        raise ValueError("Release metadata too large")
+    return select_offer(json.loads(payload), current, preview_tag=PREVIEW_TAG)
+
+
+def copy_verified(stream, output, offer):
+    sha = hashlib.sha256()
+    length = 0
+    deadline = time.monotonic() + 120
+    while data := stream.read(256 * 1024):
+        length += len(data)
+        if length > offer.size or time.monotonic() > deadline:
+            raise ValueError("Update size or time limit exceeded")
+        sha.update(data)
+        output.write(data)
+    if length != offer.size or sha.hexdigest() != offer.digest:
+        raise ValueError("Update integrity check failed")
+
+
+def write_verified(stream, destination, offer):
+    fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0))
+    try:
+        with os.fdopen(fd, "wb") as output:
+            copy_verified(stream, output, offer)
+            output.flush()
+            os.fsync(output.fileno())
+    except (OSError, ValueError):
+        destination.unlink(missing_ok=True)
+        raise
+
+
+def get_package(offer):
+    directory = Path(tempfile.mkdtemp(prefix="AutoSkill-download-"))
+    package = directory / PACKAGE
+    try:
+        with open_release(offer.url, asset=True) as response:
+            write_verified(response, package, offer)
+        verify_package(package, offer)
+    except (OSError, ValueError):
+        package.unlink(missing_ok=True)
+        directory.rmdir()
+        raise
+    return package
+
+
+def clean_download(path):
+    if path:
+        path.unlink(missing_ok=True)
+        path.parent.rmdir()
+
+
+def spawn_exe(args):
+    return subprocess.Popen(
+        args,
+        env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"},
+        cwd=Path(args[0]).parent,
+        close_fds=True,
+    )
+
+
+def prepare_install(target, package, offer):
+    target = target.resolve(strict=True)
+    stage = Path(tempfile.mkdtemp(prefix=PREFIX, dir=target.parent))
+    staged_package = stage / PACKAGE
+    helper = stage / WORKER
+    try:
+        with package.open("rb") as stream:
+            write_verified(stream, staged_package, offer)
+        shutil.copyfile(target, helper)
+        # Never use a shell for paths or pass arguments that alter user settings.
+        spawn_exe(
+            [
+                str(helper),
+                "--apply-portable-update",
+                target.name,
+                offer.version,
+                str(offer.size),
+                offer.digest,
+            ]
+        )
+    except (OSError, ValueError):
+        staged_package.unlink(missing_ok=True)
+        helper.unlink(missing_ok=True)
+        stage.rmdir()
+        raise
+
+
+def await_replace(package, target, timeout=20):
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            os.replace(package, target)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.2)
+
+
+def verify_package(path, offer):
+    with path.open("rb") as stream:
+        if stream.read(2) != b"MZ":
+            raise ValueError("Not a Windows executable")
+        stream.seek(0)
+        with open(os.devnull, "wb") as sink:
+            copy_verified(stream, sink, offer)
+
+
+def message(text):
+    import ctypes
+
+    ctypes.windll.user32.MessageBoxW(None, text, "Auto Skill", 0x10)
+
+
+def apply_install(args, current):
+    worker = Path(sys.executable).resolve()
+    stage = worker.parent
+    if (
+        not getattr(sys, "frozen", False)
+        or worker.name != WORKER
+        or not stage.name.startswith(PREFIX)
+        or len(args) != 4
+    ):
+        return
+    filename, version, size_text, digest = args
+    if (
+        not filename
+        or Path(filename).name != filename
+        or ":" in filename
+        or Path(filename).suffix.lower() != ".exe"
+        or not version_tuple(current)
+        or not version_tuple(version)
+        or version_tuple(version) <= version_tuple(current)
+        or not re.fullmatch(r"[0-9]{1,9}", size_text)
+        or int(size_text) > MAX_PACKAGE
+        or not re.fullmatch(r"[a-f0-9]{64}", digest)
+    ):
+        return
+    target = stage.parent / filename
+    package, backup, ready = stage / PACKAGE, stage / "previous.exe", stage / "ready"
+    swapped = False
+    try:
+        if target.resolve(strict=True) != target or target.is_symlink():
+            raise ValueError("Unsafe update destination")
+        with target.open("rb") as original, worker.open("rb") as helper:
+            if (
+                hashlib.file_digest(original, "sha256").digest()
+                != hashlib.file_digest(helper, "sha256").digest()
+            ):
+                raise ValueError("Installed executable changed")
+        offer = Offer(version, int(size_text), digest)
+        verify_package(package, offer)
+        shutil.copyfile(target, backup)
+        await_replace(package, target)
+        swapped = True
+        child = spawn_exe([str(target), "--portable-update-ready", str(stage), version])
+        for _ in range(100):
+            if ready.is_file():
+                backup.unlink(missing_ok=True)
+                ready.unlink(missing_ok=True)
+                return
+            if child.poll() is not None:
+                raise OSError("New version did not start")
+            time.sleep(0.2)
+        # Do not kill a live app based on a timeout; leave its rollback copy intact.
+        message(f"Auto Skill could not confirm the restart.\nBackup:\n{backup}")
+    except (OSError, ValueError):
+        if swapped:
+            try:
+                await_replace(backup, target, timeout=3)
+                spawn_exe([str(target)])
+            except OSError:
+                message(f"Auto Skill could not restore the previous version.\nBackup:\n{backup}")
+                return
+        message("Auto Skill could not install the update. The previous version was kept.")
+    finally:
+        package.unlink(missing_ok=True)
+        if not swapped:
+            backup.unlink(missing_ok=True)
+
+
+def acknowledge_startup(args, version):
+    if len(args) != 2 or args[1] != version:
+        return
+    target = Path(sys.executable).resolve()
+    stage = Path(args[0])
+    if (
+        stage.is_absolute()
+        and stage.parent == target.parent
+        and stage.resolve() == stage
+        and stage.name.startswith(PREFIX)
+        and (stage / "previous.exe").is_file()
+    ):
+        (stage / "ready").touch(exist_ok=False)
+        return stage
+    return None
+
+
+def finish_cleanup(stage):
+    # A live helper or retained rollback file must not be removed.
+    if (stage / "previous.exe").exists() or (stage / "ready").exists():
+        return False
+    try:
+        (stage / WORKER).unlink(missing_ok=True)
+        stage.rmdir()
+    except OSError:
+        return False
+    return True
