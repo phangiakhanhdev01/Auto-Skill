@@ -1144,6 +1144,7 @@ class SkillController:
         self.hotkey_apply_pending = False
         self.hotkey_worker_failed = threading.Event()
         self._stop_alias_masks = frozenset()
+        self._stop_alias_generation = 0
         self._stop_alias_epochs = deque(maxlen=128)
         self.hotkey_notice = None
         self.hotkey_events = queue.Queue()
@@ -3717,6 +3718,7 @@ class SkillController:
     def _hotkey_worker(self, initial_specs):
         registered = []
         aliases = set()
+        alias_generation = 0
         current_specs = initial_specs.copy()
         try:
             registered, failure = self._register_hotkey_specs(initial_specs)
@@ -3733,7 +3735,12 @@ class SkillController:
                         hotkey_id = int(message.wParam)
                         if hotkey_id in aliases:
                             self.hotkey_events.put(
-                                ("stop_alias", hotkey_id - HOTKEY_STOP_ALIAS, int(message.time))
+                                (
+                                    "stop_alias",
+                                    alias_generation,
+                                    hotkey_id - HOTKEY_STOP_ALIAS,
+                                    int(message.time),
+                                )
                             )
                         elif hotkey_id in (HOTKEY_TOGGLE, HOTKEY_STOP):
                             self.hotkey_events.put(("hotkey", hotkey_id))
@@ -3745,7 +3752,7 @@ class SkillController:
                     continue
 
                 if command == "stop_aliases":
-                    masks, stop_vk, result, ready = requested_specs
+                    alias_generation, masks, stop_vk, result, ready = requested_specs
                     for hotkey_id in aliases:
                         user32.UnregisterHotKey(None, hotkey_id)
                     aliases.clear()
@@ -3900,11 +3907,14 @@ class SkillController:
         stop_vk = HOTKEY_KEYS[stop_key]
         ready = threading.Event()
         result = []
-        self.hotkey_commands.put(("stop_aliases", (masks, stop_vk, result, ready)))
+        self._stop_alias_generation += 1
+        self.hotkey_commands.put(
+            ("stop_aliases", (self._stop_alias_generation, masks, stop_vk, result, ready))
+        )
         # The native worker owns RegisterHotKey and pumps messages every 10 ms.
         # Bound preflight and refuse to emit any input unless all variants succeed.
         if not ready.wait(0.2) or not result:
-            self.hotkey_commands.put(("stop_aliases", ((), 0, [], None)))
+            self.hotkey_commands.put(("stop_aliases", (0, (), 0, [], None)))
             return False
         self._stop_alias_masks = frozenset(masks)
         self._stop_alias_epochs.clear()
@@ -3915,14 +3925,16 @@ class SkillController:
         if self._stop_alias_masks:
             self._stop_alias_masks = frozenset()
             self._stop_alias_epochs.clear()
-            self.hotkey_commands.put(("stop_aliases", ((), 0, [], None)))
+            self.hotkey_commands.put(("stop_aliases", (0, (), 0, [], None)))
 
-    def _note_stop_alias_ownership(self):
+    def _note_stop_alias_ownership(self, imminent_key=None):
         if not self._stop_alias_masks:
             return
         owned = 0
         for key in set(self.held_skill_keys.values()) | set(self.pending_release_keys.values()):
             owned |= MODIFIER_BY_VK.get(KEY_BINDINGS[key][1], 0)
+        if imminent_key is not None:
+            owned |= MODIFIER_BY_VK.get(KEY_BINDINGS.get(imminent_key, (None, None))[1], 0)
         if not self._stop_alias_epochs or self._stop_alias_epochs[-1][1] != owned:
             self._stop_alias_epochs.append((int(kernel32.GetTickCount()), owned))
 
@@ -3934,9 +3946,18 @@ class SkillController:
         # MSG.time and GetTickCount use the same 32-bit millisecond clock.
         # A queued edge can be valid even if Tk wakes after a Tap released its key.
         # Win32 reports modifier groups, not which physical side generated them.
+        if not extra:
+            return False
         for started, owned in reversed(self._stop_alias_epochs):
-            if (time_ms - started) & 0xFFFFFFFF < 0x80000000:
-                return bool(extra) and extra & owned == extra
+            age = (time_ms - started) & 0xFFFFFFFF
+            if age >= 0x80000000:
+                continue
+            if extra & owned == extra:
+                return True
+            if age:
+                return False
+            # A key-up and WM_HOTKEY can share one coarse clock tick. Check the
+            # ownership state just before all transitions on that tick as well.
         return False
 
     def _poll_hotkeys(self):
@@ -3949,7 +3970,11 @@ class SkillController:
 
         emergency = any(
             (event[0] == "hotkey" and event[1] == HOTKEY_STOP)
-            or (event[0] == "stop_alias" and self._stop_alias_matches(*event[1:]))
+            or (
+                event[0] == "stop_alias"
+                and event[1] == self._stop_alias_generation
+                and self._stop_alias_matches(*event[2:])
+            )
             for event in events
         )
         if emergency:
@@ -4816,15 +4841,16 @@ class SkillController:
                 self._set_status(MOUSE_TARGET_STATUS)
                 continue
             try:
+                self._note_stop_alias_ownership(imminent_key=key)
                 press_key(key)
                 self.held_skill_keys[slot] = key
-                self._note_stop_alias_ownership()
                 if not hold:
                     time.sleep(KEY_PRESS_HOLD_SECONDS)
                     release_key(key)
                     self.held_skill_keys.pop(slot, None)
                     self._note_stop_alias_ownership()
             except (OSError, ValueError) as error:
+                self._note_stop_alias_ownership()
                 if slot in self.held_skill_keys:
                     self.last_dispatch_at = time.monotonic()
                 self.stop()

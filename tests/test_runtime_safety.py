@@ -151,7 +151,7 @@ class RuntimeSafetyTests(unittest.TestCase):
         c._modal_depth = 1
         # WM_HOTKEY preserves the time when Windows saw the chord, even though Tk
         # processes it later. No key (including F7) remains physically down.
-        c.hotkey_events.put(("stop_alias", intended, 20))
+        c.hotkey_events.put(("stop_alias", c._stop_alias_generation, intended, 20))
         c.hotkey_events.put(("hotkey", app.HOTKEY_TOGGLE))
         with (
             patch.object(c, "toggle") as toggle,
@@ -161,18 +161,63 @@ class RuntimeSafetyTests(unittest.TestCase):
         self.assertFalse(c.running)
         toggle.assert_not_called()
 
+    def test_alias_accepts_a_release_boundary_but_not_a_later_tick_even_across_wrap(self):
+        c = self.controller
+        mask = app.MOD_CONTROL | app.MOD_ALT | app.MOD_SHIFT
+        c._stop_alias_masks = {mask}
+        c._stop_alias_epochs = [
+            (0xFFFFFFFC, 0),
+            (0xFFFFFFFE, app.MOD_SHIFT),
+            (2, 0),
+        ]
+        c.running = True
+        self.assertFalse(c._stop_alias_matches(mask, 0xFFFFFFFD))
+        self.assertTrue(c._stop_alias_matches(mask, 0xFFFFFFFE))
+        self.assertTrue(c._stop_alias_matches(mask, 0))
+        self.assertTrue(c._stop_alias_matches(mask, 2))
+        self.assertFalse(c._stop_alias_matches(mask, 3))
+
+    def test_alias_ownership_is_recorded_before_native_modifier_press(self):
+        c = self.controller
+        mask = app.MOD_CONTROL | app.MOD_ALT | app.MOD_SHIFT
+        c._stop_alias_masks = {mask}
+        c.running = True
+        c.pending_skill_slots = [0]
+        c.dispatch_batch_slots = {0}
+        c.dispatch_batch_total = 1
+        c.skill_keys[0].set("Shift trái")
+        c.skill_modes[0].set("Giữ")
+
+        def check_press(_key):
+            self.assertTrue(c._stop_alias_matches(mask, 20))
+
+        with (
+            patch.object(app.kernel32, "GetTickCount", return_value=20),
+            patch.object(app, "foreground_process_path", return_value=c.game_path),
+            patch.object(app, "press_key", side_effect=check_press) as press,
+        ):
+            c._dispatch_next_skill()
+        press.assert_called_once_with("Shift trái")
+
     def test_alias_only_accepts_run_events_with_engine_owned_extra_modifiers(self):
         c = self.controller
         intended = app.MOD_CONTROL | app.MOD_ALT | app.MOD_SHIFT
         also_win = intended | app.MOD_WIN
         c._stop_alias_masks = {intended, also_win}
         c._stop_alias_epochs = [(10, 0), (20, app.MOD_SHIFT), (90, 0)]
-        cases = ((intended, 9), (intended, 15), (also_win, 22), (intended, 91))
+        cases = (
+            (1, intended, 9),
+            (1, intended, 15),
+            (1, also_win, 22),
+            (1, intended, 91),
+            (0, intended, 21),  # A previous run's queued native event must not affect the next.
+        )
+        c._stop_alias_generation = 1
         with patch.object(self.root, "after"):
-            for mask, timestamp in cases:
-                with self.subTest(mask=mask, timestamp=timestamp):
+            for generation, mask, timestamp in cases:
+                with self.subTest(generation=generation, mask=mask, timestamp=timestamp):
                     c.running = True
-                    c.hotkey_events.put(("stop_alias", mask, timestamp))
+                    c.hotkey_events.put(("stop_alias", generation, mask, timestamp))
                     c._poll_hotkeys()
                     self.assertTrue(c.running)
 
@@ -183,7 +228,7 @@ class RuntimeSafetyTests(unittest.TestCase):
         stop_vk = app.HOTKEY_KEYS["F7"]
         ready = threading.Event()
         result = []
-        c.hotkey_commands.put(("stop_aliases", ({mask}, stop_vk, result, ready)))
+        c.hotkey_commands.put(("stop_aliases", (1, {mask}, stop_vk, result, ready)))
         emitted = False
 
         def next_message(message, *_args):
@@ -208,7 +253,7 @@ class RuntimeSafetyTests(unittest.TestCase):
             self.real_hotkey_worker(c, c.hotkey_specs)
         self.assertEqual(result, [True])
         self.assertEqual(c.hotkey_events.get_nowait()[0], "registered")
-        self.assertEqual(c.hotkey_events.get_nowait(), ("stop_alias", mask, 23))
+        self.assertEqual(c.hotkey_events.get_nowait(), ("stop_alias", 1, mask, 23))
         register.assert_called_once_with(None, alias, mask | app.MOD_NOREPEAT, stop_vk)
         unregister.assert_any_call(None, alias)
 
@@ -220,7 +265,7 @@ class RuntimeSafetyTests(unittest.TestCase):
         ready = threading.Event()
         result = []
         c.hotkey_commands.put(
-            ("stop_aliases", ({first, second}, app.HOTKEY_KEYS["F7"], result, ready))
+            ("stop_aliases", (1, {first, second}, app.HOTKEY_KEYS["F7"], result, ready))
         )
 
         def finish(*_args):
