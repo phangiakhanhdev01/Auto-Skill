@@ -1040,16 +1040,24 @@ class SkillController:
         self.language = saved_settings.get("language", "vi")
         if self.language not in LANGUAGE_OPTIONS:
             self.language = "vi"
-        saved_skills = self._load_skill_configs(saved_settings)
         self.profiles = self._load_profiles()
+        startup_profile = saved_settings
         if not self.profiles:
             default_profile_name = self._tr("Hiện tại")
             self.profiles = {default_profile_name: self._profile_from_settings(saved_settings)}
             active_profile = default_profile_name
         else:
-            active_profile = saved_settings.get("active_profile", next(iter(self.profiles)))
-            if not isinstance(active_profile, str) or active_profile not in self.profiles:
-                active_profile = next(iter(self.profiles))
+            draft_name = saved_settings.get("active_profile")
+            active_profile = self._profiles_saved_active
+            if active_profile is None:
+                if isinstance(draft_name, str) and draft_name in self.profiles:
+                    active_profile = draft_name
+                else:
+                    active_profile = next(iter(self.profiles))
+            # A settings draft only belongs to the profile recorded beside it.
+            if draft_name != active_profile:
+                startup_profile = self.profiles[active_profile]
+        saved_skills = self._load_skill_configs(startup_profile)
         self.active_profile_name = active_profile
         self.profile_name = tk.StringVar(value=active_profile)
         self.stopping = False
@@ -1079,8 +1087,8 @@ class SkillController:
         self.skill_keys = [tk.StringVar(value=self._tr(skill["key"])) for skill in saved_skills]
         self.cooldowns = [tk.StringVar(value=skill["cooldown"]) for skill in saved_skills]
         self.skill_modes = [tk.StringVar(value=self._tr(skill["mode"])) for skill in saved_skills]
-        self.interval = tk.StringVar(value=str(saved_settings.get("interval", "1000")))
-        self.key_gap = tk.StringVar(value=str(saved_settings.get("key_gap", "80")))
+        self.interval = tk.StringVar(value=str(startup_profile.get("interval", "1000")))
+        self.key_gap = tk.StringVar(value=str(startup_profile.get("key_gap", "80")))
         self.toggle_modifier = tk.StringVar(
             value=self._tr(
                 self._saved_choice(saved_settings, "toggle_modifier", "Ctrl+Alt", MODIFIER_OPTIONS)
@@ -1487,6 +1495,7 @@ class SkillController:
         return settings or {}
 
     def _load_profiles(self):
+        self._profiles_saved_active = None
         saved, self._profiles_read_error, self._profiles_snapshot = self._read_json_object(
             self.profiles_path
         )
@@ -1503,6 +1512,9 @@ class SkillController:
         }
         if len(usable) != len(profiles):
             self._profiles_read_error = ValueError("Invalid or conflicting profile records")
+        active = saved.get("active")
+        if isinstance(active, str) and active in usable:
+            self._profiles_saved_active = active
         return usable
 
     @classmethod
@@ -3519,25 +3531,32 @@ class SkillController:
         ):
             return False
 
-        deleted_profile = self.profiles.pop(name)
+        previous_profiles = self.profiles.copy()
         previous_active_name = self.active_profile_name
-        replacement_name = next(iter(self.profiles))
-        if name == self.active_profile_name:
-            self.active_profile_name = replacement_name
-            self.profile_name.set(replacement_name)
-        self._refresh_profile_choices()
-        if not self._save_profiles():
-            self.profiles[name] = deleted_profile
+        self.profiles.pop(name)
+        deleting_active = name == previous_active_name
+        if deleting_active:
+            self.active_profile_name = next(iter(self.profiles))
+        replacement_name = self.active_profile_name
+        replacement = self.profiles[replacement_name]
+        profiles_saved = self._save_profiles()
+        if not profiles_saved or (
+            deleting_active and not self._save_settings(profile_override=replacement)
+        ):
+            self.profiles = previous_profiles
             self.active_profile_name = previous_active_name
             self.profile_name.set(previous_active_name)
             self._refresh_profile_choices()
+            if profiles_saved:
+                # The snapshot check prevents rollback from overwriting a newer external save.
+                self._save_profiles()
             return False
-        if name == previous_active_name:
-            self._apply_profile_data(replacement_name, self.profiles[replacement_name])
-            self._save_settings()
+        if deleting_active:
+            self._apply_profile_data(replacement_name, replacement)
             self._set_status(
                 "Đã xóa hồ sơ {name}; đã nạp {replacement}", name=name, replacement=replacement_name
             )
+        self._refresh_profile_choices()
         return True
 
     def _current_hotkey_specs(self):
