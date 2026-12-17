@@ -340,6 +340,20 @@ class ControllerTestCase(unittest.TestCase):
                 "https://github.com/phangiakhanhdev01/Auto-Skill/releases"
             )
 
+    def test_workspace_has_no_visible_client_border(self):
+        style = app.ttk.Style(self.root)
+        for option in ("bordercolor", "lightcolor", "darkcolor"):
+            self.assertEqual(style.lookup("Workspace.TNotebook", option), app.Rhea.BACKGROUND)
+        selected = ("selected",)
+        self.assertNotEqual(
+            style.lookup("Workspace.TNotebook.Tab", "background", selected),
+            app.Rhea.BACKGROUND,
+        )
+        self.assertEqual(
+            style.lookup("Workspace.TNotebook.Tab", "bordercolor", ("focus", "selected")),
+            app.Rhea.FOCUS,
+        )
+
     def test_ready_update_requires_click_and_cancel_keeps_running(self):
         c = self.controller
         c.update_offer = app.portable_update.Offer("1.1.5", 5, "0" * 64)

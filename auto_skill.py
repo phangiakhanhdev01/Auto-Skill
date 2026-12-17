@@ -91,18 +91,18 @@ class Rhea:
     FIELD_BORDER = "#626267"
     BORDER = "#48484c"
     PRIMARY = "#d9a441"
-    FOCUS = "#efc57a"
+    FOCUS = "#adb0b8"
     DISABLED = "#343437"
     DISABLED_FILL = "#39393c"
     RAISED = "#39393d"
     SUCCESS = "#86d8ab"
     SUCCESS_BRIGHT = "#a2e9bf"
-    DESTRUCTIVE = "#842e34"
-    DESTRUCTIVE_HOVER = "#9e3740"
+    STOP = "#743a40"
+    STOP_HOVER = "#8b434b"
     PRIMARY_FOREGROUND = "#201604"
     PRIMARY_HOVER = "#efbd61"
-    SELECTED_TAB = "#493b25"
-    WARNING = "#f3c660"
+    SELECTED_TAB = "#424347"
+    SELECTED_ROW = "#4f5157"
     CONTROL_FONT = ("Segoe UI", 9)
     CONTROL_HEIGHT = 24
     MAIN_ACTION_HEIGHT = 30
@@ -116,9 +116,9 @@ class Rhea:
 
 RUNTIME_STATE_DISPLAY = {
     "stopped": ("Đã dừng", "Stopped", Rhea.SECONDARY_FOREGROUND),
-    "waiting": ("Chờ game đã chọn", "Waiting for selected game", Rhea.WARNING),
-    "running": ("Đang chạy", "Running", Rhea.SUCCESS),
-    "releasing": ("Đang nhả phím/nút", "Releasing keys", Rhea.WARNING),
+    "waiting": ("Chờ game đã chọn", "Waiting for selected game", Rhea.SECONDARY_FOREGROUND),
+    "running": ("Đang chạy", "Running", Rhea.FOREGROUND),
+    "releasing": ("Đang nhả phím/nút", "Releasing keys", Rhea.SECONDARY_FOREGROUND),
 }
 
 DIALOG_BUTTON_LABELS = {
@@ -1290,16 +1290,15 @@ class SkillController:
         default_button = None
         for label_key, result in actions:
             label = DIALOG_BUTTON_LABELS[label_key][self.language]
-            destructive = label_key in {"quit_without_saving", "delete"}
             button = RoundedButton(
                 footer,
                 text=label,
                 command=lambda value=result: finish(
                     entry.get() if value == "entry" and entry is not None else value
                 ),
-                bg=Rhea.DESTRUCTIVE if destructive else Rhea.SECONDARY,
+                bg=Rhea.SECONDARY,
                 fg=Rhea.FOREGROUND,
-                activebackground=Rhea.DESTRUCTIVE_HOVER if destructive else Rhea.SECONDARY_HOVER,
+                activebackground=Rhea.SECONDARY_HOVER,
                 activeforeground=Rhea.BRIGHT,
                 font=("Segoe UI", 9, "bold"),
                 padx=12,
@@ -1791,9 +1790,10 @@ class SkillController:
             "Workspace.TNotebook",
             background=Rhea.BACKGROUND,
             borderwidth=0,
-            bordercolor=Rhea.BORDER,
-            lightcolor=Rhea.BORDER,
-            darkcolor=Rhea.BORDER,
+            # Clam still draws the client edge at borderwidth=0.
+            bordercolor=Rhea.BACKGROUND,
+            lightcolor=Rhea.BACKGROUND,
+            darkcolor=Rhea.BACKGROUND,
             tabmargins=(0, 0, 0, 0),
         )
         style.configure(
@@ -1813,7 +1813,7 @@ class SkillController:
             "Workspace.TNotebook.Tab",
             padding=[("selected", (14, 6)), ("!selected", (14, 6))],
             background=tab_backgrounds,
-            foreground=[("selected", Rhea.FOCUS), ("active", Rhea.FOREGROUND)],
+            foreground=[("selected", Rhea.BRIGHT), ("active", Rhea.FOREGROUND)],
             bordercolor=tab_edges,
             lightcolor=tab_edges,
             darkcolor=tab_edges,
@@ -1909,8 +1909,8 @@ class SkillController:
         )
         style.map(
             "Picker.Treeview",
-            background=[("selected", Rhea.PRIMARY)],
-            foreground=[("selected", Rhea.PRIMARY_FOREGROUND)],
+            background=[("selected", Rhea.SELECTED_ROW)],
+            foreground=[("selected", Rhea.BRIGHT)],
         )
         style.configure(
             "Picker.Treeview.Heading",
@@ -1939,17 +1939,17 @@ class SkillController:
         )
         style.configure(
             "Picker.Primary.TButton",
-            background=Rhea.PRIMARY,
-            foreground=Rhea.PRIMARY_FOREGROUND,
-            bordercolor=Rhea.PRIMARY,
-            lightcolor=Rhea.PRIMARY,
-            darkcolor=Rhea.PRIMARY,
+            background=Rhea.SECONDARY,
+            foreground=Rhea.FOREGROUND,
+            bordercolor=Rhea.FIELD_BORDER,
+            lightcolor=Rhea.FIELD_BORDER,
+            darkcolor=Rhea.FIELD_BORDER,
             focuscolor=Rhea.FOCUS,
             font=("Segoe UI", 9, "bold"),
         )
         style.map(
             "Picker.Primary.TButton",
-            background=[("disabled", Rhea.SECONDARY), ("active", Rhea.PRIMARY_HOVER)],
+            background=[("disabled", Rhea.DISABLED), ("active", Rhea.SECONDARY_HOVER)],
             foreground=[("disabled", Rhea.MUTED_FOREGROUND)],
             bordercolor=[("disabled", Rhea.FIELD_BORDER), ("focus", Rhea.FOREGROUND)],
             lightcolor=[("disabled", Rhea.FIELD_BORDER), ("focus", Rhea.FOREGROUND)],
@@ -2074,7 +2074,7 @@ class SkillController:
         self.profile_draft_label = tk.Label(
             profile_bar,
             bg=Rhea.BACKGROUND,
-            fg=Rhea.FOCUS,
+            fg=Rhea.SECONDARY_FOREGROUND,
             font=("Segoe UI", 8),
         )
         self.save_profile_button = RoundedButton(
@@ -2439,7 +2439,7 @@ class SkillController:
             text="Có bản cập nhật",
             command=self._show_update_page,
             bg=Rhea.SECONDARY,
-            fg=Rhea.FOCUS,
+            fg=Rhea.SECONDARY_FOREGROUND,
             activebackground=Rhea.SECONDARY_HOVER,
             activeforeground=Rhea.BRIGHT,
             font=("Segoe UI", 9, "bold"),
@@ -2465,9 +2465,9 @@ class SkillController:
             button_row,
             text="DỪNG NGAY",
             command=self.stop,
-            bg=Rhea.SECONDARY,
+            bg=Rhea.STOP,
             fg=Rhea.FOREGROUND,
-            activebackground=Rhea.SECONDARY_HOVER,
+            activebackground=Rhea.STOP_HOVER,
             activeforeground=Rhea.BRIGHT,
             font=("Segoe UI", 10, "bold"),
             pady=6,
@@ -2576,7 +2576,7 @@ class SkillController:
                 summary,
                 text="Kênh thử nghiệm",
                 bg=Rhea.CARD,
-                fg=Rhea.FOCUS,
+                fg=Rhea.SECONDARY_FOREGROUND,
                 font=("Segoe UI", 9, "bold"),
             ).pack(anchor="w", pady=(0, 6))
         description = tk.Label(
@@ -2646,10 +2646,10 @@ class SkillController:
             self.update_actions,
             text="Cài và khởi động lại",
             command=self._request_install,
-            bg=Rhea.PRIMARY,
-            fg=Rhea.PRIMARY_FOREGROUND,
-            activebackground=Rhea.PRIMARY_HOVER,
-            activeforeground=Rhea.PRIMARY_FOREGROUND,
+            bg=Rhea.SECONDARY,
+            fg=Rhea.FOREGROUND,
+            activebackground=Rhea.SECONDARY_HOVER,
+            activeforeground=Rhea.BRIGHT,
             font=("Segoe UI", 9, "bold"),
             padx=12,
             pady=4,
