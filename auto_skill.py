@@ -1057,7 +1057,7 @@ class SkillController:
             # A settings draft only belongs to the profile recorded beside it.
             if draft_name != active_profile:
                 startup_profile = self.profiles[active_profile]
-        saved_skills = self._load_skill_configs(startup_profile)
+        saved_skills = self._load_skill_configs(startup_profile, preserve_invalid_cooldowns=True)
         self.active_profile_name = active_profile
         self.profile_name = tk.StringVar(value=active_profile)
         self.stopping = False
@@ -1543,12 +1543,19 @@ class SkillController:
 
     @classmethod
     def _profile_signature(cls, profile):
-        skills = cls._load_skill_configs({"skills": profile.get("skills")})
+        skills = cls._load_skill_configs(
+            {"skills": profile.get("skills")}, preserve_invalid_cooldowns=True
+        )
+
+        def cooldown_signature(raw):
+            value = cls._parse_cooldown(raw)
+            return raw if value is None else value
+
         normalized_skills = tuple(
             (
                 skill["enabled"],
                 skill["key"],
-                float(skill["cooldown"]),
+                cooldown_signature(skill["cooldown"]),
                 skill["mode"],
             )
             for skill in skills
@@ -1572,35 +1579,6 @@ class SkillController:
         return saved_profile is not None and self._profile_signature(
             self._profile_from_current()
         ) != self._profile_signature(saved_profile)
-
-    def _profile_draft_differs(self):
-        saved = self.profiles.get(self.active_profile_name)
-        if saved is None:
-            return False
-        draft = self._profile_from_current()
-        if self._profile_signature(draft) != self._profile_signature(saved):
-            return True
-
-        # Loading settings falls back to zero for an invalid cooldown. A blank
-        # or invalid edit still differs from the saved value while being typed.
-        # Keep this check local to the indicator; existing save prompts are unchanged.
-        saved_skills = saved.get("skills")
-        for index, skill in enumerate(draft["skills"]):
-            raw = skill["cooldown"]
-            try:
-                value = float(raw.replace(",", "."))
-            except ValueError:
-                value = math.nan
-            if math.isfinite(value) and 0 <= value <= 3600:
-                continue
-            previous = (
-                saved_skills[index]
-                if isinstance(saved_skills, list) and index < len(saved_skills)
-                else None
-            )
-            if not isinstance(previous, dict) or raw != str(previous.get("cooldown", "0")):
-                return True
-        return False
 
     def _watch_profile_draft(self):
         # A rebuilt row can introduce or replace variables. Release the old
@@ -1628,7 +1606,7 @@ class SkillController:
 
     def _update_profile_draft_indicator(self):
         self._profile_draft_update_pending = False
-        if not self._profile_draft_differs():
+        if not self._profile_has_unsaved_changes():
             self.profile_draft_label.pack_forget()
             return
         self.profile_draft_label.configure(text=self._tr("Chưa lưu"))
@@ -1636,10 +1614,14 @@ class SkillController:
             self.profile_draft_label.pack(side="left", padx=(7, 2), before=self.save_profile_button)
 
     def _persist_profile(self, name, profile=None):
+        if profile is None:
+            if any(self._read_cooldown(index) is None for index in range(len(self.cooldowns))):
+                return False
+            profile = self._profile_from_current()
         previous_profiles = self.profiles.copy()
         previous_active_name = self.active_profile_name
         previous_selection = self.profile_name.get()
-        self.profiles[name] = profile if profile is not None else self._profile_from_current()
+        self.profiles[name] = profile
         self.profile_name.set(name)
         self.active_profile_name = name
         self._refresh_profile_choices()
@@ -1699,7 +1681,22 @@ class SkillController:
         return value if value in options else default
 
     @staticmethod
-    def _load_skill_configs(settings):
+    def _parse_cooldown(raw):
+        try:
+            value = float(str(raw).replace(",", "."))
+        except (TypeError, ValueError):
+            return None
+        return value if math.isfinite(value) and 0 <= value <= 3600 else None
+
+    @classmethod
+    def _load_skill_configs(cls, settings, *, preserve_invalid_cooldowns=False):
+        def load_cooldown(raw):
+            value = cls._parse_cooldown(raw)
+            if value is not None:
+                return str(value)
+            # Keep authored text visible so it can be corrected, not run as zero.
+            return raw if preserve_invalid_cooldowns and isinstance(raw, str) else "0"
+
         saved_skills = settings.get("skills")
         if isinstance(saved_skills, list) and saved_skills:
             configs = []
@@ -1710,18 +1707,12 @@ class SkillController:
                 if not isinstance(key, str) or key not in KEY_BINDINGS:
                     key = "1"
                 enabled = skill.get("enabled", True)
-                try:
-                    cooldown = float(str(skill.get("cooldown", "0")).replace(",", "."))
-                except (TypeError, ValueError):
-                    cooldown = 0.0
                 configs.append(
                     {
                         "enabled": enabled if isinstance(enabled, bool) else True,
                         "group": KEY_TO_GROUP[key],
                         "key": key,
-                        "cooldown": str(cooldown)
-                        if math.isfinite(cooldown) and 0 <= cooldown <= 3600
-                        else "0",
+                        "cooldown": load_cooldown(skill.get("cooldown", "0")),
                         "mode": skill.get("mode")
                         if skill.get("mode") in SKILL_PRESS_MODES
                         else "Bấm",
@@ -1744,22 +1735,13 @@ class SkillController:
             if not isinstance(key, str) or key not in KEY_BINDINGS:
                 key = str(index % 10)
             enabled = enabled_values[index] if index < len(enabled_values) else True
-            try:
-                cooldown = (
-                    float(str(cooldown_values[index]).replace(",", "."))
-                    if index < len(cooldown_values)
-                    else 0.0
-                )
-            except (TypeError, ValueError):
-                cooldown = 0.0
+            cooldown = cooldown_values[index] if index < len(cooldown_values) else "0"
             configs.append(
                 {
                     "enabled": enabled if isinstance(enabled, bool) else True,
                     "group": KEY_TO_GROUP[key],
                     "key": key,
-                    "cooldown": str(cooldown)
-                    if math.isfinite(cooldown) and 0 <= cooldown <= 3600
-                    else "0",
+                    "cooldown": load_cooldown(cooldown),
                     "mode": "Bấm",
                 }
             )
@@ -1771,7 +1753,9 @@ class SkillController:
         skills = (
             profile["skills"]
             if profile_override is None
-            else self._load_skill_configs({"skills": profile.get("skills")})
+            else self._load_skill_configs(
+                {"skills": profile.get("skills")}, preserve_invalid_cooldowns=True
+            )
         )
         settings = {
             "skills": skills,
@@ -3484,7 +3468,9 @@ class SkillController:
         return True
 
     def _apply_profile_data(self, name, profile):
-        skills = self._load_skill_configs({"skills": profile.get("skills")})
+        skills = self._load_skill_configs(
+            {"skills": profile.get("skills")}, preserve_invalid_cooldowns=True
+        )
         while len(self.enabled) > len(skills):
             self.enabled.pop()
             self.skill_groups.pop()
@@ -3785,11 +3771,8 @@ class SkillController:
         return True
 
     def _read_cooldown(self, index):
-        try:
-            value = float(self.cooldowns[index].get().replace(",", "."))
-        except ValueError:
-            value = math.nan
-        if math.isfinite(value) and 0 <= value <= 3600:
+        value = self._parse_cooldown(self.cooldowns[index].get())
+        if value is not None:
             return value
         self._show_field_error(
             self.cooldown_entries[index],

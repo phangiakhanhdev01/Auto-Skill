@@ -134,3 +134,53 @@ class ProfileSafetyTests(unittest.TestCase):
 
         reopened = self.open_controller(another=True)
         self.assert_profile(reopened, "Arcade", "3", 1550)
+
+    def test_invalid_cooldown_prevents_save_and_save_as(self):
+        self.write_profiles(active="Arcade")
+        controller = self.open_controller()
+        before = self.profiles_path.read_bytes()
+        controller.cooldowns[0].set("30s")
+
+        self.assertTrue(controller._profile_has_unsaved_changes())
+        with (
+            patch.object(controller, "_show_field_error") as error,
+            patch.object(controller, "_askstring", return_value="Draft"),
+        ):
+            self.assertFalse(controller.save_selected_profile())
+            self.assertFalse(controller.save_profile_as())
+        self.assertEqual(error.call_count, 2)
+        self.assertEqual(controller.cooldowns[0].get(), "30s")
+        self.assertEqual(self.profiles_path.read_bytes(), before)
+        self.assertFalse(self.settings_path.exists())
+
+    def test_reopened_invalid_draft_cannot_run_at_default_cooldown(self):
+        self.write_profiles(active="Arcade")
+        controller = self.open_controller()
+        controller.cooldowns[0].set("30s")
+        self.assertTrue(controller._save_settings())
+        reopened = self.open_controller(another=True)
+
+        self.assertEqual(reopened.cooldowns[0].get(), "30s")
+        self.assertTrue(reopened._profile_has_unsaved_changes())
+        fixture = self.settings_path.parent / "fixture.exe"
+        fixture.touch()
+        reopened.game_path = app.normalize_game_path(str(fixture))
+        with (
+            patch.object(reopened, "_show_field_error") as error,
+            patch.object(reopened, "_tick") as tick,
+        ):
+            reopened.start()
+        error.assert_called_once()
+        tick.assert_not_called()
+        self.assertFalse(reopened.running)
+
+    def test_repairing_bad_saved_cooldown_to_zero_counts_as_a_change(self):
+        data = self.write_profiles(active="Arcade")
+        data["profiles"]["Arcade"]["skills"][0]["cooldown"] = "bad"
+        self.profiles_path.write_text(json.dumps(data), encoding="utf-8")
+        controller = self.open_controller()
+
+        self.assertEqual(controller.cooldowns[0].get(), "bad")
+        self.assertFalse(controller._profile_has_unsaved_changes())
+        controller.cooldowns[0].set("0")
+        self.assertTrue(controller._profile_has_unsaved_changes())
