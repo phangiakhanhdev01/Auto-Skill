@@ -11,10 +11,13 @@ import threading
 import time
 import tkinter as tk
 import tkinter.font as tkfont
+import webbrowser
 from ctypes import wintypes
 from pathlib import Path
 from tkinter import filedialog, ttk
 from typing import NamedTuple
+
+import portable_update
 
 if sys.platform != "win32":
     raise SystemExit("Ứng dụng này chỉ hỗ trợ Windows.")
@@ -31,13 +34,28 @@ HOTKEY_STOP = 2
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_EXTENDEDKEY = 0x0001
-EXTENDED_VIRTUAL_KEYS = frozenset({
-    0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28,  # PgUp/PgDn/End/Home/arrows
-    0x2C, 0x2D, 0x2E,  # Print Screen, Insert, Delete
-    0x5B, 0x5C, 0x5D,  # Win trái/phải, Menu
-    0x6F, 0x90,        # Num /, Num Lock
-    0xA3, 0xA5,        # Ctrl phải, Alt phải
-})
+EXTENDED_VIRTUAL_KEYS = frozenset(
+    {
+        0x21,
+        0x22,
+        0x23,
+        0x24,
+        0x25,
+        0x26,
+        0x27,
+        0x28,  # PgUp/PgDn/End/Home/arrows
+        0x2C,
+        0x2D,
+        0x2E,  # Print Screen, Insert, Delete
+        0x5B,
+        0x5C,
+        0x5D,  # Win trái/phải, Menu
+        0x6F,
+        0x90,  # Num /, Num Lock
+        0xA3,
+        0xA5,  # Ctrl phải, Alt phải
+    }
+)
 INPUT_KEYBOARD = 1
 INPUT_MOUSE = 0
 MOUSEEVENTF_LEFTDOWN = 0x0002
@@ -55,11 +73,50 @@ AUTO_SAFETY_FACTOR = 1.2
 AUTO_INTERVAL_ROUNDING_MS = 50
 DEFAULT_SKILL_COUNT = 5
 LANGUAGE_OPTIONS = ("vi", "en")
+
+class Rhea:
+    """Dark Rhea-inspired tokens; Tk keeps native widget and focus behavior."""
+
+    BACKGROUND = "#252527"
+    CARD = "#2e2e31"
+    FIELD = "#363639"
+    SECONDARY = "#3d3d41"
+    SECONDARY_HOVER = "#49494e"
+    FOREGROUND = "#fafafa"
+    BRIGHT = "#ffffff"
+    MUTED_FOREGROUND = "#a1a1aa"
+    SUBTLE_FOREGROUND = "#a1a1a1"
+    SECONDARY_FOREGROUND = "#d4d4d8"
+    FIELD_BORDER = "#626267"
+    BORDER = "#48484c"
+    PRIMARY = "#d9a441"
+    FOCUS = "#efc57a"
+    DISABLED = "#343437"
+    DISABLED_FILL = "#39393c"
+    RAISED = "#39393d"
+    SUCCESS = "#86d8ab"
+    SUCCESS_BRIGHT = "#a2e9bf"
+    DESTRUCTIVE = "#842e34"
+    DESTRUCTIVE_HOVER = "#9e3740"
+    PRIMARY_FOREGROUND = "#201604"
+    PRIMARY_HOVER = "#efbd61"
+    SELECTED_TAB = "#493b25"
+    WARNING = "#f3c660"
+    CONTROL_FONT = ("Segoe UI", 9)
+    CONTROL_HEIGHT = 24
+    MAIN_ACTION_HEIGHT = 30
+
+    @classmethod
+    def control_height(cls, master):
+        font = tkfont.Font(master=master, font=cls.CONTROL_FONT)
+        scale = float(master.tk.call("tk", "scaling")) / (96 / 72)
+        return max(round(cls.CONTROL_HEIGHT * scale), font.metrics("linespace") + 8)
+
 RUNTIME_STATE_DISPLAY = {
-    "stopped": ("Đã dừng", "Stopped", "#c6cfca"),
-    "waiting": ("Chờ game đã chọn", "Waiting for selected game", "#edbd59"),
-    "running": ("Đang chạy", "Running", "#77b79a"),
-    "releasing": ("Đang nhả phím/nút", "Releasing keys", "#edbd59"),
+    "stopped": ("Đã dừng", "Stopped", Rhea.SECONDARY_FOREGROUND),
+    "waiting": ("Chờ game đã chọn", "Waiting for selected game", Rhea.WARNING),
+    "running": ("Đang chạy", "Running", Rhea.SUCCESS),
+    "releasing": ("Đang nhả phím/nút", "Releasing keys", Rhea.WARNING),
 }
 
 DIALOG_BUTTON_LABELS = {
@@ -68,11 +125,50 @@ DIALOG_BUTTON_LABELS = {
     "quit_without_saving": {"vi": "Thoát không lưu", "en": "Quit without saving"},
     "close": {"vi": "Đóng", "en": "Close"},
     "yes": {"vi": "Có", "en": "Yes"},
+    "delete": {"vi": "Xóa", "en": "Delete"},
     "no": {"vi": "Không", "en": "No"},
     "cancel": {"vi": "Hủy", "en": "Cancel"},
     "accept": {"vi": "Đồng ý", "en": "OK"},
 }
+RELEASES_URL = "https://github.com/phangiakhanhdev01/Auto-Skill/releases"
+
 ENGLISH_TEXT = {
+    "Kênh thử nghiệm": "Preview channel",
+    "Kiểm tra cập nhật": "Check for updates",
+    "Đang kiểm tra": "Checking for updates",
+    "Đang tải bản {version}": "Downloading {version}",
+    "Sẵn sàng cài bản {version}": "Version {version} is ready",
+    "Bạn đang dùng bản mới nhất của kênh này.": "You have the latest version on this channel.",
+    "Chưa có bản phát hành.": "No release is available yet.",
+    "Không tìm thấy bản thử trên GitHub.": "The preview release could not be found on GitHub.",
+    "Đang xác minh bản {version}": "Verifying {version}",
+    "Đã cập nhật lên {version}": "Updated to {version}",
+    "Thử lại cập nhật": "Retry update",
+    "Dừng kỹ năng trước khi cập nhật.": "Stop skills before installing the update.",
+    "Không kiểm tra được. Thử lại sau.": "Could not check for updates. Try again.",
+    "Không tải được. Thử lại sau.": "Could not download the update. Try again.",
+    "Không cài được bản mới": "Could not install the update",
+    "Bản hiện tại vẫn được giữ nguyên.": "Your current version was kept.",
+    "Cài và khởi động lại": "Install and restart",
+    "Có bản cập nhật": "Update ready",
+    "Kỹ năng": "Skills",
+    "Cài đặt": "Settings",
+    "Giới thiệu": "About",
+    "Thời gian": "Timing",
+    "Phiên bản {version}": "Version {version}",
+    "Gửi phím theo hồ sơ cho cửa sổ bạn chọn.": "Send keystrokes from a profile to your selected window.",
+    "Bản mới trên GitHub": "Updates on GitHub",
+    "Mở GitHub Releases": "Open GitHub Releases",
+    "Không mở được trình duyệt": "Could not open a browser",
+    "Không tìm thấy game": "Game not found",
+    "Tệp game không còn ở vị trí đã chọn. Hãy chọn lại game.": (
+        "The game file is no longer in the selected location. Choose the game again."
+    ),
+    "Không lưu được game": "Could not save game",
+    "Game đã chọn không đổi. Hãy thử lại.": "The selected game has not changed. Try again.",
+    "Hồ sơ '{name}' đã tồn tại.": "Profile '{name}' already exists.",
+    "Xóa hồ sơ ‘{name}’?": "Delete profile ‘{name}’?",
+    "Xóa hồ sơ ‘{name}’ và bỏ thay đổi chưa lưu?": "Delete profile ‘{name}’ and discard unsaved changes?",
     "Không lưu được cài đặt": "Could not save settings",
     "Nếu thoát ngay, các thay đổi cài đặt chưa lưu sẽ bị mất.": (
         "If you quit now, unsaved settings changes will be lost."
@@ -112,14 +208,16 @@ ENGLISH_TEXT = {
     "PHÍM TẮT TOÀN CỤC": "GLOBAL HOTKEYS",
     "Hành động": "Action",
     "Tổ hợp": "Modifier",
-    "Bật / tạm dừng": "Start / pause",
+    "Bắt đầu / dừng": "Start / stop",
     "Dừng ngay": "Stop now",
-    "BẬT / TẠM DỪNG": "START / PAUSE",
-    "TẠM DỪNG": "PAUSE",
+    "BẮT ĐẦU": "START",
+    "DỪNG": "STOP",
     "DỪNG NGAY": "STOP NOW",
     "ĐẶT LẠI": "RESET",
     "ÁP DỤNG PHÍM TẮT": "APPLY HOTKEYS",
     "Chọn game": "Choose game",
+    "Thêm ô": "Add slot",
+    "Ô {slot}: nhập hồi chiêu từ 0 đến 3600 giây.": "Slot {slot}: enter a cooldown from 0 to 3600 seconds.",
     "Cửa sổ đang mở": "Open window",
     "Tìm": "Search",
     "Không tìm thấy cửa sổ phù hợp.": "No matching windows.",
@@ -176,28 +274,28 @@ ENGLISH_TEXT = {
     "Lưu profile thành": "Save profile as",
     "Tên cấu hình:": "Profile name:",
     "Ghi đè profile": "Overwrite profile",
-    "Profile '{name}' đã tồn tại. Ghi đè?": "Profile '{name}' already exists. Overwrite it?",
+    "Hồ sơ '{name}' đã tồn tại. Ghi đè?": "Profile '{name}' already exists. Overwrite it?",
     "Profile mới": "New profile",
     "Profile mới {suffix}": "New profile {suffix}",
-    "Profile chưa lưu": "Unsaved profile",
+    "Hồ sơ chưa lưu": "Unsaved profile",
     "Lưu thay đổi của profile '{name}' trước khi tạo profile mới?\n\nChọn Không để bỏ thay đổi hoặc Hủy để ở lại profile hiện tại.": "Save changes to '{name}' before creating a new profile?\n\nChoose No to discard changes or Cancel to stay on the current profile.",
     "Đã tạo profile mặc định: {name}": "Created default profile: {name}",
-    "Đổi tên profile": "Rename profile",
+    "Đổi tên hồ sơ": "Rename profile",
     "Tên mới:": "New name:",
     "Tên đã tồn tại": "Name already exists",
     "Tên mới '{name}' đã tồn tại.": "A profile named '{name}' already exists.",
     "Lưu thay đổi của profile '{name}' trước khi đổi tên?\n\nChọn Không để bỏ thay đổi hoặc Hủy để giữ nguyên tên.": "Save changes to '{name}' before renaming it?\n\nChoose No to discard changes or Cancel to keep the current name.",
-    "Đã đổi tên profile thành: {name}": "Renamed profile to: {name}",
+    "Đã đổi tên hồ sơ thành: {name}": "Renamed profile to: {name}",
     "Không tìm thấy profile": "Profile not found",
     "Chọn một cấu hình đã lưu để nạp.": "Select a saved profile to load.",
     "Lưu thay đổi của profile '{name}' trước khi chuyển?\n\nChọn Không để bỏ thay đổi hoặc Hủy để ở lại profile hiện tại.": "Save changes to '{name}' before switching?\n\nChoose No to discard changes or Cancel to stay on the current profile.",
     "Đã nạp profile: {name}": "Loaded profile: {name}",
     "Không thể xóa": "Cannot delete",
-    "Cần giữ lại ít nhất một profile.": "At least one profile must remain.",
+    "Cần giữ lại ít nhất một hồ sơ.": "At least one profile must remain.",
     "Xóa profile": "Delete profile",
     "Xóa profile '{name}'?": "Delete profile '{name}'?",
     "Lưu thay đổi của profile '{name}' trước khi xóa?\n\nChọn Không để bỏ thay đổi hoặc Hủy để giữ profile.": "Save changes to '{name}' before deleting it?\n\nChoose No to discard changes or Cancel to keep the profile.",
-    "Đã xóa profile {name}; đã nạp {replacement}": "Deleted profile {name}; loaded {replacement}",
+    "Đã xóa hồ sơ {name}; đã nạp {replacement}": "Deleted profile {name}; loaded {replacement}",
     "Không đăng ký được {hotkey}: {reason} · Dùng nút trong cửa sổ": "Could not register {hotkey}: {reason} · Use the buttons in the window",
     "tổ hợp này đang được ứng dụng khác sử dụng": "this shortcut is already in use by another application",
     "Windows báo lỗi {code}: {error}": "Windows error {code}: {error}",
@@ -250,7 +348,7 @@ ENGLISH_TEXT = {
     "Không nhận diện được phím {key!r}.": "Unrecognized key {key!r}.",
     "Windows không xác nhận phím đã gửi. Hãy chạy ứng dụng cùng quyền với game và đảm bảo game đã chọn đang ở phía trước.": "Windows did not confirm the input. Run the app with the same privileges as the game and ensure the selected game is in the foreground.",
     "Windows không xác nhận thao tác nhả phím/nút chuột.": "Windows did not confirm the key or mouse button release.",
-    "Lưu thay đổi của profile '{name}' trước khi thoát?\n\nChọn Không để bỏ thay đổi hoặc Hủy để tiếp tục sử dụng ứng dụng.": "Save changes to '{name}' before exiting?\n\nChoose No to discard changes or Cancel to keep using the app.",
+    "Lưu thay đổi của hồ sơ '{name}' trước khi thoát?\n\nChọn Không để bỏ thay đổi hoặc Hủy để tiếp tục sử dụng ứng dụng.": "Save changes to '{name}' before exiting?\n\nChoose No to discard changes or Cancel to keep using the app.",
     "Vẫn chưa nhả được một số phím/nút chuột. Hãy kiểm tra đầu vào game.\n\nVẫn thoát ứng dụng?": "Some keys or mouse buttons are still not released. Check the game input.\n\nExit anyway?",
     "H\u1ed3 s\u01a1 \u0111\u00e3 thay \u0111\u1ed5i b\u00ean ngo\u00e0i. M\u1edf l\u1ea1i \u1ee9ng d\u1ee5ng \u0111\u1ec3 t\u1ea3i b\u1ea3n m\u1edbi.": "Profiles changed outside this window. Reopen the app to load the latest version.",
     "C\u1eeda s\u1ed5 kh\u00e1c \u0111ang l\u01b0u h\u1ed3 s\u01a1. H\u00e3y th\u1eed l\u1ea1i.": "Another window is saving profiles. Try again.",
@@ -260,23 +358,44 @@ ENGLISH_TEXT = {
 ENGLISH_TEXT_REVERSE = {english: vietnamese for vietnamese, english in ENGLISH_TEXT.items()}
 ENGLISH_DYNAMIC_TEXT = (
     (r"Không nhận diện được phím (.+)\.", "Unrecognized key {0}."),
-    (r"Không đăng ký được (.+): (.+) · Dùng nút trong cửa sổ", "Could not register {0}: {1} · Use the buttons in the window"),
-    (r"Một hoặc nhiều phím/nút chuột không được xác nhận đã nhả\. Hãy kiểm tra đầu vào game\.\n(.*)", "Windows did not confirm that one or more keys or mouse buttons were released. Check the game input.\n{0}"),
-    (r"Profile '(.+)' đã tồn tại\. Ghi đè\?", "Profile '{0}' already exists. Overwrite it?"),
-    (r"Profile '(.+)' đã tồn tại\.", "Profile '{0}' already exists."),
+    (
+        r"Không đăng ký được (.+): (.+) · Dùng nút trong cửa sổ",
+        "Could not register {0}: {1} · Use the buttons in the window",
+    ),
+    (
+        r"Một hoặc nhiều phím/nút chuột không được xác nhận đã nhả\. Hãy kiểm tra đầu vào game\.\n(.*)",
+        "Windows did not confirm that one or more keys or mouse buttons were released. Check the game input.\n{0}",
+    ),
+    (r"Hồ sơ '(.+)' đã tồn tại\. Ghi đè\?", "Profile '{0}' already exists. Overwrite it?"),
+    (r"Hồ sơ '(.+)' đã tồn tại\.", "Profile '{0}' already exists."),
     (r"Xóa profile '(.+)'\?", "Delete profile '{0}'?"),
-    (r"Lưu thay đổi của profile '(.+)' trước khi tạo profile mới\?\n\nChọn Không để bỏ thay đổi hoặc Hủy để ở lại profile hiện tại\.", "Save changes to '{0}' before creating a new profile?\n\nChoose No to discard changes or Cancel to stay on the current profile."),
-    (r"Lưu thay đổi của profile '(.+)' trước khi đổi tên\?\n\nChọn Không để bỏ thay đổi hoặc Hủy để giữ nguyên tên\.", "Save changes to '{0}' before renaming it?\n\nChoose No to discard changes or Cancel to keep the current name."),
-    (r"Lưu thay đổi của profile '(.+)' trước khi chuyển\?\n\nChọn Không để bỏ thay đổi hoặc Hủy để ở lại profile hiện tại\.", "Save changes to '{0}' before switching?\n\nChoose No to discard changes or Cancel to stay on the current profile."),
-    (r"Lưu thay đổi của profile '(.+)' trước khi xóa\?\n\nChọn Không để bỏ thay đổi hoặc Hủy để giữ profile\.", "Save changes to '{0}' before deleting it?\n\nChoose No to discard changes or Cancel to keep the profile."),
-    (r"Lưu thay đổi của profile '(.+)' trước khi thoát\?\n\nChọn Không để bỏ thay đổi hoặc Hủy để tiếp tục sử dụng ứng dụng\.", "Save changes to '{0}' before exiting?\n\nChoose No to discard changes or Cancel to keep using the app."),
+    (
+        r"Lưu thay đổi của profile '(.+)' trước khi tạo profile mới\?\n\nChọn Không để bỏ thay đổi hoặc Hủy để ở lại profile hiện tại\.",
+        "Save changes to '{0}' before creating a new profile?\n\nChoose No to discard changes or Cancel to stay on the current profile.",
+    ),
+    (
+        r"Lưu thay đổi của profile '(.+)' trước khi đổi tên\?\n\nChọn Không để bỏ thay đổi hoặc Hủy để giữ nguyên tên\.",
+        "Save changes to '{0}' before renaming it?\n\nChoose No to discard changes or Cancel to keep the current name.",
+    ),
+    (
+        r"Lưu thay đổi của profile '(.+)' trước khi chuyển\?\n\nChọn Không để bỏ thay đổi hoặc Hủy để ở lại profile hiện tại\.",
+        "Save changes to '{0}' before switching?\n\nChoose No to discard changes or Cancel to stay on the current profile.",
+    ),
+    (
+        r"Lưu thay đổi của profile '(.+)' trước khi xóa\?\n\nChọn Không để bỏ thay đổi hoặc Hủy để giữ profile\.",
+        "Save changes to '{0}' before deleting it?\n\nChoose No to discard changes or Cancel to keep the profile.",
+    ),
+    (
+        r"Lưu thay đổi của hồ sơ '(.+)' trước khi thoát\?\n\nChọn Không để bỏ thay đổi hoặc Hủy để tiếp tục sử dụng ứng dụng\.",
+        "Save changes to '{0}' before exiting?\n\nChoose No to discard changes or Cancel to keep using the app.",
+    ),
     (r"Đã lưu profile: (.+)", "Saved profile: {0}"),
     (r"Không lưu được profile: (.*)", "Could not save profile: {0}"),
     (r"Không lưu được cài đặt: (.*)", "Could not save settings: {0}"),
     (r"Đã tạo profile mặc định: (.+)", "Created default profile: {0}"),
-    (r"Đã đổi tên profile thành: (.+)", "Renamed profile to: {0}"),
+    (r"Đã đổi tên hồ sơ thành: (.+)", "Renamed profile to: {0}"),
     (r"Đã nạp profile: (.+)", "Loaded profile: {0}"),
-    (r"Đã xóa profile (.+); đã nạp (.+)", "Deleted profile {0}; loaded {1}"),
+    (r"Đã xóa hồ sơ (.+); đã nạp (.+)", "Deleted profile {0}; loaded {1}"),
     (r"Đã đăng ký phím tắt: (.+)", "Registered hotkeys: {0}"),
     (r"Đang chờ game · Cửa sổ hiện tại: (.+)", "Waiting for game · Current window: {0}"),
 )
@@ -364,11 +483,7 @@ KEY_BINDINGS = {
     for group_name, group in KEY_GROUPS.items()
     for key, binding in group.items()
 }
-KEY_TO_GROUP = {
-    key: group_name
-    for group_name, group in KEY_GROUPS.items()
-    for key in group
-}
+KEY_TO_GROUP = {key: group_name for group_name, group in KEY_GROUPS.items() for key in group}
 
 ULONG_PTR = ctypes.c_size_t
 
@@ -478,15 +593,34 @@ class INPUT(ctypes.Structure):
     _fields_ = [("type", wintypes.DWORD), ("union", INPUT_UNION)]
 
 
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", wintypes.RECT),
+        ("rcWork", wintypes.RECT),
+        ("dwFlags", wintypes.DWORD),
+    ]
+
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
 user32.RegisterHotKey.restype = wintypes.BOOL
 user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
-user32.PeekMessageW.argtypes = [ctypes.POINTER(MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT, wintypes.UINT]
+user32.PeekMessageW.argtypes = [
+    ctypes.POINTER(MSG),
+    wintypes.HWND,
+    wintypes.UINT,
+    wintypes.UINT,
+    wintypes.UINT,
+]
 user32.PeekMessageW.restype = wintypes.BOOL
 user32.GetForegroundWindow.restype = wintypes.HWND
+user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+user32.MonitorFromWindow.restype = wintypes.HANDLE
+user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MONITORINFO)]
+user32.GetMonitorInfoW.restype = wintypes.BOOL
 WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 user32.EnumWindows.argtypes = [WNDENUMPROC, wintypes.LPARAM]
 user32.EnumWindows.restype = wintypes.BOOL
@@ -504,9 +638,34 @@ user32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
 user32.MapVirtualKeyW.restype = wintypes.UINT
 kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 kernel32.OpenProcess.restype = wintypes.HANDLE
-kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+kernel32.QueryFullProcessImageNameW.argtypes = [
+    wintypes.HANDLE,
+    wintypes.DWORD,
+    wintypes.LPWSTR,
+    ctypes.POINTER(wintypes.DWORD),
+]
 kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+
+def _dialog_work_area(parent):
+    monitor = user32.MonitorFromWindow(parent.winfo_id(), 2)  # nearest monitor
+    info = MONITORINFO()
+    info.cbSize = ctypes.sizeof(info)
+    if monitor and user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+        rect = info.rcWork
+        return rect.left, rect.top, rect.right, rect.bottom
+    return 0, 0, parent.winfo_screenwidth(), parent.winfo_screenheight()
+
+
+def _fit_dialog_geometry(parent_bounds, work_area, requested):
+    px, py, pw, ph = parent_bounds
+    left, top, right, bottom = work_area
+    width = min(requested[0], max(1, right - left))
+    height = min(requested[1], max(1, bottom - top))
+    x = max(left, min(px + (pw - width) // 2, right - width))
+    y = max(top, min(py + (ph - height) // 2, bottom - height))
+    return width, height, x, y
 
 
 def normalize_game_path(value):
@@ -533,7 +692,9 @@ def process_executable(pid):
     try:
         image_path = ctypes.create_unicode_buffer(32768)
         path_length = wintypes.DWORD(len(image_path))
-        if not kernel32.QueryFullProcessImageNameW(process, 0, image_path, ctypes.byref(path_length)):
+        if not kernel32.QueryFullProcessImageNameW(
+            process, 0, image_path, ctypes.byref(path_length)
+        ):
             return ""
         return normalize_game_path(image_path.value)
     finally:
@@ -645,7 +806,9 @@ def press_key(key):
 
 
 def release_key(key):
-    _send_input_event(_key_input(key, key_up=True), "Windows không xác nhận thao tác nhả phím/nút chuột.")
+    _send_input_event(
+        _key_input(key, key_up=True), "Windows không xác nhận thao tác nhả phím/nút chuột."
+    )
 
 
 class RoundedButton(tk.Canvas):
@@ -661,8 +824,8 @@ class RoundedButton(tk.Canvas):
         font,
         padx=10,
         pady=5,
-        radius=9,
         state=tk.NORMAL,
+        main_action=False,
     ):
         self.button_text = text
         self.command = command
@@ -673,13 +836,18 @@ class RoundedButton(tk.Canvas):
         self.button_state = state
         self.padx = padx
         self.pady = pady
-        self.radius = radius
+        control_height = Rhea.control_height(master)
         self.button_font = tkfont.Font(master=master, font=font)
         self._hovered = False
         self._pressed = False
         self._focused = False
         width = self.button_font.measure(text) + padx * 2
-        height = self.button_font.metrics("linespace") + pady * 2
+        linespace = self.button_font.metrics("linespace")
+        if main_action:
+            scale = float(master.tk.call("tk", "scaling")) / (96 / 72)
+            height = max(round(Rhea.MAIN_ACTION_HEIGHT * scale), linespace + 6)
+        else:
+            height = max(control_height, linespace + 6)
         super().__init__(
             master,
             width=width,
@@ -720,6 +888,10 @@ class RoundedButton(tk.Canvas):
         ):
             if name in options:
                 setattr(self, attribute, options.pop(name))
+                if name == "text":
+                    options.setdefault(
+                        "width", self.button_font.measure(self.button_text) + self.padx * 2
+                    )
         if "state" in (cnf or {}):
             options.pop("state", None)
 
@@ -746,25 +918,11 @@ class RoundedButton(tk.Canvas):
             return
         width = max(1, self.winfo_width())
         height = max(1, self.winfo_height())
-        radius = min(self.radius, max(2, height // 2), max(2, width // 2))
-        x0, y0, x1, y1 = 1, 1, width - 1, height - 1
-        points = (
-            x0 + radius, y0,
-            x1 - radius, y0,
-            x1, y0,
-            x1, y0 + radius,
-            x1, y1 - radius,
-            x1, y1,
-            x1 - radius, y1,
-            x0 + radius, y1,
-            x0, y1,
-            x0, y1 - radius,
-            x0, y0 + radius,
-            x0, y0,
-        )
+        if width < 3 or height < 3:
+            return
         if self.button_state == tk.DISABLED:
-            fill = "#303738"
-            text_color = "#81908e"
+            fill = Rhea.DISABLED_FILL
+            text_color = Rhea.SUBTLE_FOREGROUND
         elif self._pressed or self._hovered:
             fill = self.active_bg
             text_color = self.active_fg
@@ -773,9 +931,9 @@ class RoundedButton(tk.Canvas):
             text_color = self.button_fg
         self.delete("all")
         focused = self._focused and self.button_state != tk.DISABLED
-        self.create_polygon(
-            points, smooth=True, splinesteps=12, fill=fill,
-            outline="#f2f0e8" if focused else fill, width=2 if focused else 1,
+        self.create_rectangle(
+            1, 1, width - 2, height - 2, fill=fill,
+            outline=Rhea.FOCUS if focused else fill, width=2 if focused else 1,
         )
         self.create_text(
             width / 2,
@@ -808,7 +966,11 @@ class RoundedButton(tk.Canvas):
     def _on_click(self, event):
         self._pressed = False
         self._draw()
-        if self.button_state != tk.DISABLED and 0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height():
+        if (
+            self.button_state != tk.DISABLED
+            and 0 <= event.x < self.winfo_width()
+            and 0 <= event.y < self.winfo_height()
+        ):
             self.command()
 
     def _on_key_activate(self, _event):
@@ -822,8 +984,8 @@ class SkillController:
         self.root = root
         self.root.title(f"Auto Skill v{APP_VERSION}")
         self.root.geometry("520x660")
-        self.root.minsize(480, 660)
-        self.root.configure(bg="#171b1d")
+        self.root.minsize(440, 660)
+        self.root.configure(bg=Rhea.BACKGROUND)
         try:
             self.icon_image = tk.PhotoImage(file=str(resource_path("assets/auto_skill.png")))
             self.root.iconphoto(True, self.icon_image)
@@ -831,8 +993,11 @@ class SkillController:
             self.icon_image = None
 
         app_data = Path(os.environ.get("APPDATA", str(Path.home())))
-        self.settings_path = app_data / "DiabloSkillController" / "settings.json"
-        self.profiles_path = app_data / "DiabloSkillController" / "profiles.json"
+        app_folder = (
+            "AutoSkill-UIReview30" if portable_update.PREVIEW_TAG else "DiabloSkillController"
+        )
+        self.settings_path = app_data / app_folder / "settings.json"
+        self.profiles_path = app_data / app_folder / "profiles.json"
         self._settings_save_failure = None
         saved_settings = self._load_settings()
         self.game_path = normalize_game_path(saved_settings.get("game_path"))
@@ -883,13 +1048,17 @@ class SkillController:
         self.interval = tk.StringVar(value=str(saved_settings.get("interval", "1000")))
         self.key_gap = tk.StringVar(value=str(saved_settings.get("key_gap", "80")))
         self.toggle_modifier = tk.StringVar(
-            value=self._tr(self._saved_choice(saved_settings, "toggle_modifier", "Ctrl+Alt", MODIFIER_OPTIONS))
+            value=self._tr(
+                self._saved_choice(saved_settings, "toggle_modifier", "Ctrl+Alt", MODIFIER_OPTIONS)
+            )
         )
         self.toggle_key = tk.StringVar(
             value=self._saved_choice(saved_settings, "toggle_key", "F6", KEY_OPTIONS)
         )
         self.stop_modifier = tk.StringVar(
-            value=self._tr(self._saved_choice(saved_settings, "stop_modifier", "Ctrl+Alt", MODIFIER_OPTIONS))
+            value=self._tr(
+                self._saved_choice(saved_settings, "stop_modifier", "Ctrl+Alt", MODIFIER_OPTIONS)
+            )
         )
         self.stop_key = tk.StringVar(
             value=self._saved_choice(saved_settings, "stop_key", "F7", KEY_OPTIONS)
@@ -916,6 +1085,8 @@ class SkillController:
         self.hotkey_thread.start()
         self._poll_hotkeys()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
+        if getattr(sys, "frozen", False):
+            self.root.after(2000, self._auto_update_check)
 
     def _tr(self, text, **values):
         source = ENGLISH_TEXT_REVERSE.get(text, text)
@@ -944,6 +1115,9 @@ class SkillController:
             elif isinstance(widget, tk.Label) and not widget.cget("textvariable"):
                 widget.configure(text=self._tr(widget.cget("text")))
 
+        for page, label in self.workspace_labels.items():
+            self.workspace.tab(page, text=self._tr(label))
+        self.about_version.configure(text=self._tr("Phiên bản {version}", version=APP_VERSION))
         self.language_button.configure(text="EN" if self.language == "vi" else "VI")
         self._render_game_choice()
         self.profile_menu_button.configure(text=self._tr("Tùy chọn"))
@@ -976,6 +1150,7 @@ class SkillController:
         self._update_hotkey_labels()
         self._render_status()
         self._render_runtime_state()
+        self._render_update()
 
     @staticmethod
     def _walk_widgets(parent):
@@ -1007,10 +1182,15 @@ class SkillController:
         )
 
     def _askyesno(self, title, message, **kwargs):
+        actions = (
+            (("cancel", False), ("delete", True))
+            if kwargs.get("delete")
+            else (("no", False), ("yes", True))
+        )
         return self._run_dialog(
             title,
             message,
-            (("no", False), ("yes", True)),
+            actions,
             default_result=False,
             parent=kwargs.get("parent", self.root),
         )
@@ -1046,9 +1226,14 @@ class SkillController:
         input_show=None,
         dismiss_result=None,
     ):
+        previous_focus = parent.focus_get()
+        left, top, right, bottom = _dialog_work_area(parent)
+        # Leave space for the native window frame/title bar and avoid the taskbar.
+        work_area = left + 8, top + 8, right - 8, bottom - 40
+        max_width = max(1, min(520, work_area[2] - work_area[0]))
         dialog = tk.Toplevel(parent)
         dialog.title(self._tr(title))
-        dialog.configure(bg="#202729")
+        dialog.configure(bg=Rhea.CARD)
         dialog.transient(parent)
         dialog.resizable(False, False)
         dialog.result = default_result
@@ -1057,64 +1242,57 @@ class SkillController:
             dialog.result = result
             dialog.destroy()
 
-        body = tk.Frame(dialog, bg="#202729", padx=18, pady=16)
+        body = tk.Frame(dialog, bg=Rhea.CARD, padx=18, pady=16)
         body.pack(fill="both", expand=True)
         tk.Label(
             body,
             text=self._tr(title),
-            bg="#202729",
-            fg="#f2f0e8",
+            bg=Rhea.CARD,
+            fg=Rhea.FOREGROUND,
             font=("Segoe UI", 11, "bold"),
             anchor="w",
             justify="left",
         ).pack(fill="x", anchor="w")
-        tk.Label(
-            body,
-            text=self._tr(message),
-            bg="#202729",
-            fg="#c6cfca",
-            font=("Segoe UI", 9),
-            anchor="w",
-            justify="left",
-            wraplength=460,
-        ).pack(fill="x", anchor="w", pady=(10, 0))
+        message_options = {
+            "text": self._tr(message),
+            "bg": Rhea.CARD,
+            "fg": Rhea.SECONDARY_FOREGROUND,
+            "font": ("Segoe UI", 9),
+            "anchor": "w",
+            "justify": "left",
+            "wraplength": max(1, max_width - 36),
+        }
+        message_label = tk.Label(body, **message_options)
+        message_label.pack(fill="x", anchor="w", pady=(10, 0))
 
         entry = None
         if initial_value is not None:
-            entry = tk.Entry(
-                body,
-                bg="#242a2c",
-                fg="#f2f0e8",
-                insertbackground="#f2f0e8",
-                relief="flat",
-                font=("Segoe UI", 10),
-                highlightthickness=1,
-                highlightbackground="#3b4445",
-                highlightcolor="#81908e",
+            entry = ttk.Entry(
+                body, style="Picker.TEntry",
             )
-            entry.pack(fill="x", pady=(12, 0), ipady=6)
+            entry.pack(fill="x", pady=(12, 0))
             if initial_value:
                 entry.insert(0, initial_value)
             if input_show is not None:
                 entry.configure(show=input_show)
 
-        footer = tk.Frame(body, bg="#202729")
+        footer = tk.Frame(body, bg=Rhea.CARD)
         footer.pack(fill="x", pady=(16, 0))
         buttons = []
         default_button = None
         for label_key, result in actions:
             label = DIALOG_BUTTON_LABELS[label_key][self.language]
-            destructive = label_key == "quit_without_saving"
+            destructive = label_key in {"quit_without_saving", "delete"}
             button = RoundedButton(
                 footer,
                 text=label,
                 command=lambda value=result: finish(
                     entry.get() if value == "entry" and entry is not None else value
                 ),
-                bg="#8a3d31" if destructive else "#313a3b",
-                fg="#f2f0e8",
-                activebackground="#a7483a" if destructive else "#414c4c",
-                activeforeground="#ffffff",
+                bg=Rhea.DESTRUCTIVE if destructive else Rhea.SECONDARY,
+                fg=Rhea.FOREGROUND,
+                activebackground=Rhea.DESTRUCTIVE_HOVER if destructive else Rhea.SECONDARY_HOVER,
+                activeforeground=Rhea.BRIGHT,
                 font=("Segoe UI", 9, "bold"),
                 padx=12,
                 pady=4,
@@ -1123,9 +1301,13 @@ class SkillController:
             if result == default_result:
                 default_button = button
 
-        # Tk traverses widgets in creation order; pack rightmost first to match it.
-        for button in reversed(buttons):
-            button.pack(side="right", padx=(6, 0))
+        if sum(button.winfo_reqwidth() + 6 for button in buttons) > max_width - 36:
+            for button in buttons:
+                button.pack(fill="x", pady=(3, 0))
+        else:
+            # Reverse the pack order so the visual and Tab order match.
+            for button in reversed(buttons):
+                button.pack(side="right", padx=(6, 0))
 
         def on_return(_event=None):
             finish(entry.get() if entry is not None else default_result)
@@ -1140,11 +1322,61 @@ class SkillController:
         dialog.bind("<Escape>", dismiss)
         dialog.protocol("WM_DELETE_WINDOW", dismiss)
         dialog.update_idletasks()
-        width = max(360, min(520, dialog.winfo_reqwidth()))
-        height = dialog.winfo_reqheight()
+        max_height = work_area[3] - work_area[1]
+        if dialog.winfo_reqheight() > max_height:
+            # Keep the entry and actions visible while the message can scroll.
+            height = max(
+                24, message_label.winfo_reqheight() + max_height - dialog.winfo_reqheight()
+            )
+            message_label.destroy()
+            pane = tk.Frame(body, bg=Rhea.CARD)
+            pane.pack(fill="x", before=entry if entry is not None else footer, pady=(10, 0))
+            canvas = tk.Canvas(
+                pane,
+                height=height,
+                width=max(1, max_width - 56),
+                bg=Rhea.CARD,
+                highlightthickness=0,
+            )
+            canvas.pack(side="left", fill="x", expand=True)
+            scrollbar = ttk.Scrollbar(pane, orient="vertical", command=canvas.yview)
+            scrollbar.pack(side="right", fill="y")
+            canvas.configure(yscrollcommand=scrollbar.set)
+            message_label = tk.Label(canvas, **message_options)
+            content = canvas.create_window(0, 0, window=message_label, anchor="nw")
+
+            def layout_message(event):
+                canvas.itemconfigure(content, width=event.width)
+                message_label.configure(wraplength=event.width)
+
+            def scroll_message(units, mode):
+                canvas.yview_scroll(units, mode)
+                return "break"
+
+            canvas.bind("<Configure>", layout_message)
+            message_label.bind(
+                "<Configure>", lambda _event: canvas.configure(scrollregion=canvas.bbox("all"))
+            )
+            for widget in (canvas, message_label):
+                widget.bind(
+                    "<MouseWheel>",
+                    lambda event: scroll_message(-1 if event.delta > 0 else 1, "units"),
+                )
+            dialog.bind("<Prior>", lambda _event: scroll_message(-1, "pages"))
+            dialog.bind("<Next>", lambda _event: scroll_message(1, "pages"))
+            dialog.update_idletasks()
+
         parent.update_idletasks()
-        x = parent.winfo_rootx() + max(0, (parent.winfo_width() - width) // 2)
-        y = parent.winfo_rooty() + max(0, (parent.winfo_height() - height) // 2)
+        width, height, x, y = _fit_dialog_geometry(
+            (
+                parent.winfo_rootx(),
+                parent.winfo_rooty(),
+                parent.winfo_width(),
+                parent.winfo_height(),
+            ),
+            work_area,
+            (min(max_width, max(360, dialog.winfo_reqwidth())), dialog.winfo_reqheight()),
+        )
         dialog.geometry(f"{width}x{height}+{x}+{y}")
         try:
             dialog.wait_visibility()
@@ -1159,6 +1391,12 @@ class SkillController:
         else:
             dialog.focus_set()
         parent.wait_window(dialog)
+        if previous_focus is not None:
+            try:
+                if previous_focus.winfo_exists():
+                    previous_focus.focus_set()
+            except tk.TclError:  # The app itself can close while the dialog is open.
+                pass
         return dialog.result
 
     def _set_runtime_state(self, state):
@@ -1209,11 +1447,15 @@ class SkillController:
         return saved, None, contents
 
     def _load_settings(self):
-        settings, self._settings_read_error, self._settings_snapshot = self._read_json_object(self.settings_path)
+        settings, self._settings_read_error, self._settings_snapshot = self._read_json_object(
+            self.settings_path
+        )
         return settings or {}
 
     def _load_profiles(self):
-        saved, self._profiles_read_error, self._profiles_snapshot = self._read_json_object(self.profiles_path)
+        saved, self._profiles_read_error, self._profiles_snapshot = self._read_json_object(
+            self.profiles_path
+        )
         if saved is None:
             return {}
         profiles = saved.get("profiles")
@@ -1281,11 +1523,9 @@ class SkillController:
 
     def _profile_has_unsaved_changes(self):
         saved_profile = self.profiles.get(self.active_profile_name)
-        return (
-            saved_profile is not None
-            and self._profile_signature(self._profile_from_current())
-            != self._profile_signature(saved_profile)
-        )
+        return saved_profile is not None and self._profile_signature(
+            self._profile_from_current()
+        ) != self._profile_signature(saved_profile)
 
     def _profile_draft_differs(self):
         saved = self.profiles.get(self.active_profile_name)
@@ -1324,8 +1564,12 @@ class SkillController:
         self._profile_draft_traces = [
             (variable, variable.trace_add("write", self._queue_profile_draft_indicator))
             for variable in (
-                self.interval, self.key_gap, *self.enabled, *self.skill_keys,
-                *self.cooldowns, *self.skill_modes,
+                self.interval,
+                self.key_gap,
+                *self.enabled,
+                *self.skill_keys,
+                *self.cooldowns,
+                *self.skill_modes,
             )
         ]
         self._queue_profile_draft_indicator()
@@ -1343,9 +1587,7 @@ class SkillController:
             return
         self.profile_draft_label.configure(text=self._tr("Chưa lưu"))
         if not self.profile_draft_label.winfo_manager():
-            self.profile_draft_label.pack(
-                side="left", padx=(7, 2), before=self.save_profile_button
-            )
+            self.profile_draft_label.pack(side="left", padx=(7, 2), before=self.save_profile_button)
 
     def _persist_profile(self, name, profile=None):
         previous_profiles = self.profiles.copy()
@@ -1387,10 +1629,14 @@ class SkillController:
                 try:
                     msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
                 except PermissionError:
-                    self._set_status("C\u1eeda s\u1ed5 kh\u00e1c \u0111ang l\u01b0u h\u1ed3 s\u01a1. H\u00e3y th\u1eed l\u1ea1i.")
+                    self._set_status(
+                        "C\u1eeda s\u1ed5 kh\u00e1c \u0111ang l\u01b0u h\u1ed3 s\u01a1. H\u00e3y th\u1eed l\u1ea1i."
+                    )
                     return False
                 if _read_optional_bytes(path) != self._profiles_snapshot:
-                    self._set_status("H\u1ed3 s\u01a1 \u0111\u00e3 thay \u0111\u1ed5i b\u00ean ngo\u00e0i. M\u1edf l\u1ea1i \u1ee9ng d\u1ee5ng \u0111\u1ec3 t\u1ea3i b\u1ea3n m\u1edbi.")
+                    self._set_status(
+                        "H\u1ed3 s\u01a1 \u0111\u00e3 thay \u0111\u1ed5i b\u00ean ngo\u00e0i. M\u1edf l\u1ea1i \u1ee9ng d\u1ee5ng \u0111\u1ec3 t\u1ea3i b\u1ea3n m\u1edbi."
+                    )
                     return False
                 self._profiles_snapshot = _write_json_atomically(
                     path,
@@ -1411,7 +1657,7 @@ class SkillController:
         saved_skills = settings.get("skills")
         if isinstance(saved_skills, list) and saved_skills:
             configs = []
-            for skill in saved_skills[:len(KEY_BINDINGS)]:
+            for skill in saved_skills[: len(KEY_BINDINGS)]:
                 if not isinstance(skill, dict):
                     continue
                 key = skill.get("key", "1")
@@ -1422,13 +1668,19 @@ class SkillController:
                     cooldown = float(str(skill.get("cooldown", "0")).replace(",", "."))
                 except (TypeError, ValueError):
                     cooldown = 0.0
-                configs.append({
-                    "enabled": enabled if isinstance(enabled, bool) else True,
-                    "group": KEY_TO_GROUP[key],
-                    "key": key,
-                    "cooldown": str(cooldown) if math.isfinite(cooldown) and 0 <= cooldown <= 3600 else "0",
-                    "mode": skill.get("mode") if skill.get("mode") in SKILL_PRESS_MODES else "Bấm",
-                })
+                configs.append(
+                    {
+                        "enabled": enabled if isinstance(enabled, bool) else True,
+                        "group": KEY_TO_GROUP[key],
+                        "key": key,
+                        "cooldown": str(cooldown)
+                        if math.isfinite(cooldown) and 0 <= cooldown <= 3600
+                        else "0",
+                        "mode": skill.get("mode")
+                        if skill.get("mode") in SKILL_PRESS_MODES
+                        else "Bấm",
+                    }
+                )
             if configs:
                 return configs
 
@@ -1447,37 +1699,40 @@ class SkillController:
                 key = str(index % 10)
             enabled = enabled_values[index] if index < len(enabled_values) else True
             try:
-                cooldown = float(str(cooldown_values[index]).replace(",", ".")) if index < len(cooldown_values) else 0.0
+                cooldown = (
+                    float(str(cooldown_values[index]).replace(",", "."))
+                    if index < len(cooldown_values)
+                    else 0.0
+                )
             except (TypeError, ValueError):
                 cooldown = 0.0
-            configs.append({
-                "enabled": enabled if isinstance(enabled, bool) else True,
-                "group": KEY_TO_GROUP[key],
-                "key": key,
-                "cooldown": str(cooldown) if math.isfinite(cooldown) and 0 <= cooldown <= 3600 else "0",
-                "mode": "Bấm",
-            })
+            configs.append(
+                {
+                    "enabled": enabled if isinstance(enabled, bool) else True,
+                    "group": KEY_TO_GROUP[key],
+                    "key": key,
+                    "cooldown": str(cooldown)
+                    if math.isfinite(cooldown) and 0 <= cooldown <= 3600
+                    else "0",
+                    "mode": "Bấm",
+                }
+            )
         return configs
 
-    def _save_settings(self):
+    def _save_settings(self, *, profile_override=None):
         self._settings_save_failure = None
-        skills = [
-            {
-                "enabled": self.enabled[index].get(),
-                "group": self._canonical_text(self.skill_groups[index].get()),
-                "key": self._canonical_text(self.skill_keys[index].get()),
-                "cooldown": self.cooldowns[index].get(),
-                "mode": self._canonical_text(self.skill_modes[index].get()),
-            }
-            for index in range(len(self.enabled))
-        ]
+        profile = self._profile_from_current() if profile_override is None else profile_override
+        skills = (
+            profile["skills"] if profile_override is None
+            else self._load_skill_configs({"skills": profile.get("skills")})
+        )
         settings = {
             "skills": skills,
-            "enabled": [value.get() for value in self.enabled],
-            "skill_keys": [self._canonical_text(value.get()) for value in self.skill_keys],
-            "cooldowns": [value.get() for value in self.cooldowns],
-            "interval": self.interval.get(),
-            "key_gap": self.key_gap.get(),
+            "enabled": [skill["enabled"] for skill in skills],
+            "skill_keys": [skill["key"] for skill in skills],
+            "cooldowns": [skill["cooldown"] for skill in skills],
+            "interval": str(profile.get("interval", "1000")),
+            "key_gap": str(profile.get("key_gap", "80")),
             "toggle_modifier": self.hotkey_specs[HOTKEY_TOGGLE][0],
             "toggle_key": self.hotkey_specs[HOTKEY_TOGGLE][1],
             "stop_modifier": self.hotkey_specs[HOTKEY_STOP][0],
@@ -1500,7 +1755,9 @@ class SkillController:
                     msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
                 except PermissionError:
                     self._settings_save_failure = "busy"
-                    self._set_status("C\u1eeda s\u1ed5 kh\u00e1c \u0111ang l\u01b0u c\u00e0i \u0111\u1eb7t. H\u00e3y th\u1eed l\u1ea1i.")
+                    self._set_status(
+                        "C\u1eeda s\u1ed5 kh\u00e1c \u0111ang l\u01b0u c\u00e0i \u0111\u1eb7t. H\u00e3y th\u1eed l\u1ea1i."
+                    )
                     return False
                 current = _read_optional_bytes(path)
                 if current == _json_bytes(settings):
@@ -1508,7 +1765,9 @@ class SkillController:
                     return True
                 if current != self._settings_snapshot:
                     self._settings_save_failure = "stale"
-                    self._set_status("C\u00e0i \u0111\u1eb7t \u0111\u00e3 thay \u0111\u1ed5i b\u00ean ngo\u00e0i. M\u1edf l\u1ea1i \u1ee9ng d\u1ee5ng \u0111\u1ec3 t\u1ea3i b\u1ea3n m\u1edbi.")
+                    self._set_status(
+                        "C\u00e0i \u0111\u1eb7t \u0111\u00e3 thay \u0111\u1ed5i b\u00ean ngo\u00e0i. M\u1edf l\u1ea1i \u1ee9ng d\u1ee5ng \u0111\u1ec3 t\u1ea3i b\u1ea3n m\u1edbi."
+                    )
                     return False
                 self._settings_snapshot = _write_json_atomically(path, settings)
         except (OSError, ValueError, RecursionError) as error:
@@ -1520,57 +1779,202 @@ class SkillController:
         style = ttk.Style()
         style.theme_use("clam")
         style.configure(
+            "Workspace.TNotebook", background=Rhea.BACKGROUND, borderwidth=0,
+            bordercolor=Rhea.BORDER, lightcolor=Rhea.BORDER, darkcolor=Rhea.BORDER,
+            tabmargins=(0, 0, 0, 0),
+        )
+        style.configure(
+            "Workspace.TNotebook.Tab",
+            background=Rhea.BACKGROUND,
+            foreground=Rhea.SECONDARY_FOREGROUND,
+            bordercolor=Rhea.BACKGROUND,
+            lightcolor=Rhea.BACKGROUND,
+            darkcolor=Rhea.BACKGROUND,
+            focuscolor=Rhea.FOCUS,
+            font=("Segoe UI", 10, "bold"),
+            padding=(14, 6),
+        )
+        tab_backgrounds = [("selected", Rhea.SELECTED_TAB), ("active", Rhea.SECONDARY_HOVER)]
+        tab_edges = [("focus", Rhea.FOCUS), *tab_backgrounds]
+        style.map(
+            "Workspace.TNotebook.Tab",
+            padding=[("selected", (14, 6)), ("!selected", (14, 6))],
+            background=tab_backgrounds,
+            foreground=[("selected", Rhea.FOCUS), ("active", Rhea.FOREGROUND)],
+            bordercolor=tab_edges,
+            lightcolor=tab_edges,
+            darkcolor=tab_edges,
+        )
+        style.configure(
             "Skill.TCombobox",
-            fieldbackground="#242a2c",
-            background="#242a2c",
-            foreground="#f2f0e8",
-            arrowcolor="#d9a441",
-            bordercolor="#3b4445",
+            fieldbackground=Rhea.FIELD,
+            background=Rhea.FIELD,
+            foreground=Rhea.FOREGROUND,
+            arrowcolor=Rhea.SECONDARY_FOREGROUND,
+            bordercolor=Rhea.BORDER,
+            lightcolor=Rhea.BORDER,
+            darkcolor=Rhea.BORDER,
             font=("Segoe UI", 9),
             padding=2,
         )
         style.map(
             "Skill.TCombobox",
-            fieldbackground=[("readonly", "#242a2c")],
-            foreground=[("readonly", "#f2f0e8")],
+            fieldbackground=[("readonly", Rhea.FIELD)],
+            foreground=[("disabled", Rhea.MUTED_FOREGROUND), ("readonly", Rhea.FOREGROUND)],
+            bordercolor=[("focus", Rhea.FOCUS)],
+            lightcolor=[("focus", Rhea.FOCUS)],
+            darkcolor=[("focus", Rhea.FOCUS)],
         )
         style.configure(
             "Profile.TMenubutton",
-            background="#313a3b",
-            foreground="#f2f0e8",
-            arrowcolor="#f2f0e8",
-            bordercolor="#55605e",
-            focuscolor="#d9a441",
+            background=Rhea.SECONDARY,
+            foreground=Rhea.FOREGROUND,
+            arrowcolor=Rhea.FOREGROUND,
+            bordercolor=Rhea.FIELD_BORDER,
+            lightcolor=Rhea.FIELD_BORDER,
+            darkcolor=Rhea.FIELD_BORDER,
+            focuscolor=Rhea.FOCUS,
             font=("Segoe UI", 9),
             padding=(7, 3),
         )
         style.map(
             "Profile.TMenubutton",
-            background=[("disabled", "#273032"), ("active", "#414c4c")],
-            foreground=[("disabled", "#9da7a5")],
-            bordercolor=[("focus", "#d9a441")],
+            background=[("disabled", Rhea.DISABLED), ("active", Rhea.SECONDARY_HOVER)],
+            foreground=[("disabled", Rhea.MUTED_FOREGROUND)],
+            bordercolor=[("focus", Rhea.FOCUS)],
+            lightcolor=[("focus", Rhea.FOCUS)],
+            darkcolor=[("focus", Rhea.FOCUS)],
         )
 
+        style.configure(
+            "Vertical.TScrollbar",
+            background=Rhea.FIELD_BORDER,
+            troughcolor=Rhea.CARD,
+            arrowcolor=Rhea.SECONDARY_FOREGROUND,
+            bordercolor=Rhea.CARD,
+            lightcolor=Rhea.FIELD_BORDER,
+            darkcolor=Rhea.FIELD_BORDER,
+            width=12,
+            arrowsize=11,
+        )
+        style.map("Vertical.TScrollbar", background=[("active", Rhea.MUTED_FOREGROUND)])
+
+        style.configure("Picker.TFrame", background=Rhea.CARD)
+        style.configure(
+            "Picker.TLabel", background=Rhea.CARD, foreground=Rhea.SECONDARY_FOREGROUND, font=("Segoe UI", 9)
+        )
+        style.configure(
+            "Picker.TEntry",
+            fieldbackground=Rhea.FIELD,
+            foreground=Rhea.FOREGROUND,
+            insertcolor=Rhea.FOREGROUND,
+            bordercolor=Rhea.FIELD_BORDER,
+            lightcolor=Rhea.FIELD_BORDER,
+            darkcolor=Rhea.FIELD_BORDER,
+            padding=(7, 4),
+            font=("Segoe UI", 9),
+        )
+        style.map(
+            "Picker.TEntry",
+            fieldbackground=[("readonly", Rhea.FIELD)],
+            bordercolor=[("focus", Rhea.FOCUS)],
+            lightcolor=[("focus", Rhea.FOCUS)],
+            darkcolor=[("focus", Rhea.FOCUS)],
+        )
+        style.configure(
+            "Picker.Treeview",
+            background=Rhea.FIELD,
+            fieldbackground=Rhea.FIELD,
+            foreground=Rhea.FOREGROUND,
+            bordercolor=Rhea.FIELD_BORDER,
+            borderwidth=1,
+            font=("Segoe UI", 9),
+            rowheight=tkfont.Font(root=self.root, font=("Segoe UI", 9)).metrics("linespace") + 10,
+        )
+        style.map(
+            "Picker.Treeview",
+            background=[("selected", Rhea.PRIMARY)],
+            foreground=[("selected", Rhea.PRIMARY_FOREGROUND)],
+        )
+        style.configure(
+            "Picker.Treeview.Heading",
+            background=Rhea.SECONDARY,
+            foreground=Rhea.FOREGROUND,
+            relief="flat",
+            padding=(6, 4),
+            font=("Segoe UI", 9, "bold"),
+        )
+        style.map("Picker.Treeview.Heading", background=[("active", Rhea.SECONDARY)])
+        style.configure(
+            "Picker.TButton",
+            background=Rhea.SECONDARY,
+            foreground=Rhea.FOREGROUND,
+            bordercolor=Rhea.FIELD_BORDER,
+            lightcolor=Rhea.FIELD_BORDER,
+            darkcolor=Rhea.FIELD_BORDER,
+            focuscolor=Rhea.FOCUS,
+            font=("Segoe UI", 9),
+            padding=(8, 5),
+        )
+        style.map(
+            "Picker.TButton", background=[("active", Rhea.SECONDARY_HOVER)], bordercolor=[("focus", Rhea.FOCUS)]
+        )
+        style.configure(
+            "Picker.Primary.TButton",
+            background=Rhea.PRIMARY,
+            foreground=Rhea.PRIMARY_FOREGROUND,
+            bordercolor=Rhea.PRIMARY,
+            lightcolor=Rhea.PRIMARY,
+            darkcolor=Rhea.PRIMARY,
+            focuscolor=Rhea.FOCUS,
+            font=("Segoe UI", 9, "bold"),
+        )
+        style.map(
+            "Picker.Primary.TButton",
+            background=[("disabled", Rhea.SECONDARY), ("active", Rhea.PRIMARY_HOVER)],
+            foreground=[("disabled", Rhea.MUTED_FOREGROUND)],
+            bordercolor=[("disabled", Rhea.FIELD_BORDER), ("focus", Rhea.FOREGROUND)],
+            lightcolor=[("disabled", Rhea.FIELD_BORDER), ("focus", Rhea.FOREGROUND)],
+            darkcolor=[("disabled", Rhea.FIELD_BORDER), ("focus", Rhea.FOREGROUND)],
+        )
+
+        # Keep the native rectangular ttk widgets. Measure the theme's own
+        # border and font so one DPI-aware token sets their outer height.
+        height = Rhea.control_height(self.root)
+        for widget_type, style_name in (
+            (ttk.Entry, "Picker.TEntry"), (ttk.Combobox, "Skill.TCombobox"),
+            (ttk.Menubutton, "Profile.TMenubutton"), (ttk.Button, "Picker.TButton"),
+            (ttk.Button, "Picker.Primary.TButton"),
+        ):
+            style.configure(style_name, font=Rhea.CONTROL_FONT, padding=(6, 0, 6, 0))
+            probe = widget_type(self.root, style=style_name)
+            try:
+                extra = max(0, height - probe.winfo_reqheight())
+            finally:
+                probe.destroy()
+            style.configure(style_name, padding=(6, extra // 2, 6, extra - extra // 2))
+        style.configure("Profile.TMenubutton", background=Rhea.FIELD)
+
     def _build_ui(self):
-        header = tk.Frame(self.root, bg="#202729", padx=18, pady=6)
+        header = tk.Frame(self.root, bg=Rhea.CARD, padx=18, pady=6)
         header.pack(fill="x")
-        title_row = tk.Frame(header, bg="#202729")
+        title_row = tk.Frame(header, bg=Rhea.CARD)
         title_row.pack(fill="x", pady=(1, 0))
         tk.Label(
             title_row,
             text="Auto Skill",
-            bg="#202729",
-            fg="#f2f0e8",
-            font=("Segoe UI", 18, "bold"),
+            bg=Rhea.CARD,
+            fg=Rhea.FOREGROUND,
+            font=("Segoe UI", 16, "bold"),
         ).pack(side="left", anchor="w")
         self.language_button = RoundedButton(
             title_row,
             text="EN" if self.language == "vi" else "VI",
             command=self.toggle_language,
-            bg="#313a3b",
-            fg="#f2f0e8",
-            activebackground="#414c4c",
-            activeforeground="#ffffff",
+            bg=Rhea.SECONDARY,
+            fg=Rhea.FOREGROUND,
+            activebackground=Rhea.SECONDARY_HOVER,
+            activeforeground=Rhea.BRIGHT,
             font=("Segoe UI", 8, "bold"),
             padx=7,
             pady=3,
@@ -1579,35 +1983,62 @@ class SkillController:
         tk.Label(
             title_row,
             text=f"v{APP_VERSION}",
-            bg="#202729",
-            fg="#81908e",
+            bg=Rhea.CARD,
+            fg=Rhea.SUBTLE_FOREGROUND,
             font=("Segoe UI", 8),
         ).pack(side="right", anchor="e", pady=(5, 0))
 
-        game_row = tk.Frame(header, bg="#202729")
-        game_row.pack(fill="x", pady=(3, 0))
+        # Reserve the actions first so a short window never hides Stop.
+        footer = tk.Frame(self.root, bg=Rhea.BACKGROUND, padx=18, pady=4)
+        footer.pack(side="bottom", fill="x")
+        self.workspace = ttk.Notebook(self.root, style="Workspace.TNotebook", takefocus=True)
+        self.workspace.pack(fill="both", expand=True, padx=16, pady=(8, 0))
+        self.workspace.enable_traversal()
+        self.workspace_labels = {}
+        self.workspace_pages = {}
+        self.skills_page, content = self._make_workspace_page("Kỹ năng")
+        self.settings_page, settings_content = self._make_workspace_page("Cài đặt")
+        self.about_page, about_content = self._make_workspace_page("Giới thiệu")
+        self.main_canvas, self.main_scrollbar, self.main_content_window = self.workspace_pages[
+            str(self.skills_page)
+        ]
+        self.workspace.bind("<<NotebookTabChanged>>", self._sync_workspace)
+        self.root.bind("<FocusIn>", self._reveal_main_control, add="+")
+        self.root.bind("<MouseWheel>", self._scroll_main, add="+")
+
+        game_row = tk.Frame(content, bg=Rhea.BACKGROUND)
+        game_row.pack(fill="x", pady=(0, 8))
         self.game_button = RoundedButton(
-            game_row, text="Chọn game", command=self._choose_game,
-            bg="#313a3b", fg="#f2f0e8", activebackground="#414c4c", activeforeground="#ffffff",
-            font=("Segoe UI", 9), padx=8, pady=3,
+            game_row,
+            text="Chọn game",
+            command=self._choose_game,
+            bg=Rhea.SECONDARY,
+            fg=Rhea.FOREGROUND,
+            activebackground=Rhea.SECONDARY_HOVER,
+            activeforeground=Rhea.BRIGHT,
+            font=("Segoe UI", 9),
+            padx=8,
+            pady=3,
         )
         self.game_button.pack(side="left")
         self.fixed_run_configuration_controls.append((self.game_button, tk.NORMAL))
         tk.Label(
-            game_row, textvariable=self.game_choice, bg="#202729", fg="#f2f0e8",
-            font=("Segoe UI", 9), anchor="w", width=18,
+            game_row,
+            textvariable=self.game_choice,
+            bg=Rhea.BACKGROUND,
+            fg=Rhea.FOREGROUND,
+            font=("Segoe UI", 9),
+            anchor="w",
+            width=18,
         ).pack(side="left", fill="x", expand=True, padx=(8, 0))
 
-        content = tk.Frame(self.root, bg="#171b1d", padx=18, pady=4)
-        content.pack(fill="both", expand=True)
-
-        profile_bar = tk.Frame(content, bg="#171b1d")
+        profile_bar = tk.Frame(content, bg=Rhea.BACKGROUND)
         profile_bar.pack(fill="x", pady=(0, 6))
         tk.Label(
             profile_bar,
             text="PROFILE",
-            bg="#171b1d",
-            fg="#9da7a5",
+            bg=Rhea.BACKGROUND,
+            fg=Rhea.MUTED_FOREGROUND,
             font=("Segoe UI", 9, "bold"),
         ).pack(side="left", padx=(0, 7))
         self.profile_combo = ttk.Combobox(
@@ -1618,22 +2049,22 @@ class SkillController:
             width=10,
             style="Skill.TCombobox",
         )
-        self.profile_combo.pack(side="left", fill="x", expand=True)
+        self.profile_combo.pack(side="left")
         self.profile_combo.bind("<<ComboboxSelected>>", self._profile_selection_changed)
         self.profile_draft_label = tk.Label(
             profile_bar,
-            bg="#171b1d",
-            fg="#d9a441",
+            bg=Rhea.BACKGROUND,
+            fg=Rhea.FOCUS,
             font=("Segoe UI", 8),
         )
         self.save_profile_button = RoundedButton(
             profile_bar,
             text="LƯU",
             command=self.save_selected_profile,
-            bg="#313a3b",
-            fg="#f2f0e8",
-            activebackground="#414c4c",
-            activeforeground="#ffffff",
+            bg=Rhea.SECONDARY,
+            fg=Rhea.FOREGROUND,
+            activebackground=Rhea.SECONDARY_HOVER,
+            activeforeground=Rhea.BRIGHT,
             font=("Segoe UI", 8, "bold"),
             padx=7,
             pady=3,
@@ -1672,53 +2103,54 @@ class SkillController:
         ]
         self.fixed_run_configuration_controls.extend(self.profile_controls)
 
-        skill_heading = tk.Frame(content, bg="#171b1d")
+        skill_heading = tk.Frame(content, bg=Rhea.BACKGROUND)
         skill_heading.pack(fill="x", pady=(0, 4))
         tk.Label(
             skill_heading,
             text="KỸ NĂNG",
-            bg="#171b1d",
-            fg="#9da7a5",
+            bg=Rhea.BACKGROUND,
+            fg=Rhea.MUTED_FOREGROUND,
             font=("Segoe UI", 9, "bold"),
         ).pack(side="left")
         self.skill_count_label = tk.Label(
             skill_heading,
             text="",
-            bg="#171b1d",
-            fg="#81908e",
+            bg=Rhea.BACKGROUND,
+            fg=Rhea.SUBTLE_FOREGROUND,
             font=("Segoe UI", 9),
         )
         self.skill_count_label.pack(side="left", padx=(7, 0))
         self.add_skill_button = RoundedButton(
             skill_heading,
-            text="+",
+            text="Thêm ô",
             command=self.add_skill,
-            bg="#313a3b",
-            fg="#f2f0e8",
-            activebackground="#414c4c",
-            activeforeground="#ffffff",
+            bg=Rhea.SECONDARY,
+            fg=Rhea.FOREGROUND,
+            activebackground=Rhea.SECONDARY_HOVER,
+            activeforeground=Rhea.BRIGHT,
             font=("Segoe UI", 9, "bold"),
             padx=7,
             pady=5,
-            radius=14,
         )
         self.add_skill_button.pack(side="right")
 
-        skill_panel = tk.Frame(content, bg="#202729", padx=10, pady=4)
+        skill_panel = tk.Frame(content, bg=Rhea.CARD, pady=4)
         skill_panel.pack(fill="both", expand=True)
-        self.skill_header_frame = tk.Frame(skill_panel, bg="#202729")
+        self.skill_header_frame = tk.Frame(skill_panel, bg=Rhea.CARD)
         self.skill_header_frame.configure(height=23)
+        self.skill_header_font = tkfont.Font(root=self.root, font=("Segoe UI", 8, "bold"))
+        self.skill_compact_layout = None
         self.skill_header_frame.grid_propagate(False)
-        self.skill_header_frame.grid(row=0, column=0, sticky="ew")
-        headers = ("DÙNG", "NHÓM PHÍM", "PHÍM", "CHẾ ĐỘ", "HỒI CHIÊU (s)")
+        self.skill_header_frame.grid(row=0, column=0, sticky="ew", padx=(10, 8))
+        self.skill_headings = ("DÙNG", "NHÓM PHÍM", "PHÍM", "CHẾ ĐỘ", "HỒI CHIÊU (s)")
         self.skill_header_labels = []
-        for label in headers:
+        for label in self.skill_headings:
             header_label = tk.Label(
                 self.skill_header_frame,
                 text=label,
-                bg="#202729",
-                fg="#81908e",
-                font=("Segoe UI", 8, "bold"),
+                bg=Rhea.CARD,
+                fg=Rhea.SUBTLE_FOREGROUND,
+                font=self.skill_header_font,
                 anchor="w",
                 justify="left",
             )
@@ -1728,15 +2160,17 @@ class SkillController:
             skill_panel,
             height=148,
             yscrollincrement=1,
-            bg="#202729",
+            bg=Rhea.CARD,
             highlightthickness=0,
             bd=0,
         )
-        self.skill_canvas.grid(row=1, column=0, sticky="nsew")
-        self.skill_scrollbar = ttk.Scrollbar(skill_panel, orient="vertical", command=self.skill_canvas.yview)
+        self.skill_canvas.grid(row=1, column=0, sticky="nsew", padx=(10, 8))
+        self.skill_scrollbar = ttk.Scrollbar(
+            skill_panel, orient="vertical", command=self.skill_canvas.yview
+        )
         self.skill_scrollbar.grid(row=1, column=1, sticky="ns")
         self.skill_canvas.configure(yscrollcommand=self.skill_scrollbar.set)
-        self.skill_rows_frame = tk.Frame(self.skill_canvas, bg="#202729")
+        self.skill_rows_frame = tk.Frame(self.skill_canvas, bg=Rhea.CARD)
         self.skill_canvas_window = self.skill_canvas.create_window(
             (0, 0), window=self.skill_rows_frame, anchor="nw"
         )
@@ -1755,58 +2189,62 @@ class SkillController:
         self.skill_key_combos = []
         self._refresh_skill_rows()
 
-        settings = tk.Frame(content, bg="#171b1d")
-        settings.pack(fill="x", pady=(8, 0))
+        timing_heading = tk.Label(
+            settings_content,
+            text="Thời gian",
+            bg=Rhea.BACKGROUND,
+            fg=Rhea.FOREGROUND,
+            font=("Segoe UI", 10, "bold"),
+        )
+        timing_heading.pack(anchor="w", pady=(2, 6))
+        settings = tk.Frame(settings_content, bg=Rhea.CARD, padx=12, pady=8)
+        settings.pack(fill="x")
         tk.Label(
             settings,
             text="Nhịp lặp khi hồi chiêu = 0",
-            bg="#171b1d",
-            fg="#c6cfca",
+            bg=Rhea.CARD,
+            fg=Rhea.SECONDARY_FOREGROUND,
             font=("Segoe UI", 10),
         ).grid(row=0, column=0, sticky="w")
-        interval_entry = tk.Entry(
+        interval_entry = self.interval_entry = ttk.Entry(
             settings,
             textvariable=self.interval,
+            style="Picker.TEntry",
             width=9,
-            bg="#242a2c",
-            fg="#f2f0e8",
-            insertbackground="#f2f0e8",
-            relief="flat",
-            font=("Segoe UI", 11),
             justify="center",
         )
-        interval_entry.grid(row=0, column=1, padx=(12, 8), ipady=7)
+        interval_entry.grid(row=0, column=1, padx=(12, 8))
         self.fixed_run_configuration_controls.append((interval_entry, tk.NORMAL))
-        tk.Label(settings, text="ms", bg="#171b1d", fg="#9da7a5", font=("Segoe UI", 10)).grid(row=0, column=2, sticky="w")
+        tk.Label(settings, text="ms", bg=Rhea.CARD, fg=Rhea.MUTED_FOREGROUND, font=("Segoe UI", 10)).grid(
+            row=0, column=2, sticky="w"
+        )
         tk.Label(
             settings,
             text="Khoảng cách giữa phím",
-            bg="#171b1d",
-            fg="#c6cfca",
+            bg=Rhea.CARD,
+            fg=Rhea.SECONDARY_FOREGROUND,
             font=("Segoe UI", 10),
         ).grid(row=1, column=0, sticky="w", pady=(4, 0))
-        key_gap_entry = tk.Entry(
+        key_gap_entry = self.key_gap_entry = ttk.Entry(
             settings,
             textvariable=self.key_gap,
+            style="Picker.TEntry",
             width=9,
-            bg="#242a2c",
-            fg="#f2f0e8",
-            insertbackground="#f2f0e8",
-            relief="flat",
-            font=("Segoe UI", 11),
             justify="center",
         )
-        key_gap_entry.grid(row=1, column=1, padx=(12, 8), ipady=4, pady=(4, 0))
+        key_gap_entry.grid(row=1, column=1, padx=(12, 8), pady=(4, 0))
         self.fixed_run_configuration_controls.append((key_gap_entry, tk.NORMAL))
-        tk.Label(settings, text="ms", bg="#171b1d", fg="#9da7a5", font=("Segoe UI", 10)).grid(row=1, column=2, sticky="w", pady=(4, 0))
+        tk.Label(settings, text="ms", bg=Rhea.CARD, fg=Rhea.MUTED_FOREGROUND, font=("Segoe UI", 10)).grid(
+            row=1, column=2, sticky="w", pady=(4, 0)
+        )
         auto_button = RoundedButton(
             settings,
             text="TỰ TÍNH",
             command=self.auto_configure,
-            bg="#313a3b",
-            fg="#f2f0e8",
-            activebackground="#414c4c",
-            activeforeground="#ffffff",
+            bg=Rhea.SECONDARY,
+            fg=Rhea.FOREGROUND,
+            activebackground=Rhea.SECONDARY_HOVER,
+            activeforeground=Rhea.BRIGHT,
             font=("Segoe UI", 9, "bold"),
             padx=12,
             pady=4,
@@ -1815,20 +2253,58 @@ class SkillController:
         self.fixed_run_configuration_controls.append((auto_button, tk.NORMAL))
         settings.grid_columnconfigure(0, weight=1)
 
-        hotkey_panel = tk.Frame(content, bg="#202729", padx=12, pady=4)
-        hotkey_panel.pack(fill="x", pady=(6, 0))
-        tk.Label(
+        def layout_timing(_event=None):
+            width = settings.winfo_width() - 2 * int(settings.cget("padx"))
+            entries = (
+                max(self.interval_entry.winfo_reqwidth(), self.key_gap_entry.winfo_reqwidth()) + 20
+            )
+            units = max(
+                widget.winfo_reqwidth()
+                for widget in settings.grid_slaves(column=2)
+                if isinstance(widget, tk.Label)
+            )
+            auto_width = auto_button.winfo_reqwidth() + 12
+            inline = width - entries - units - auto_width >= 145
+            if int(auto_button.grid_info()["row"]) != (0 if inline else 2):
+                if inline:
+                    auto_button.grid_configure(
+                        row=0, column=3, columnspan=1, padx=(12, 0), pady=0, sticky="ns"
+                    )
+                else:
+                    auto_button.grid_configure(
+                        row=2, column=0, columnspan=3, padx=0, pady=(4, 0), sticky="e"
+                    )
+            wrap = max(20, width - entries - units - (auto_width if inline else 0) - 4)
+            for label in settings.grid_slaves(column=0):
+                if isinstance(label, tk.Label) and int(label.cget("wraplength")) != wrap:
+                    label.configure(wraplength=wrap)
+            self.root.after_idle(self._resize_main_viewport)
+
+        settings.bind("<Configure>", layout_timing)
+
+        hotkey_panel = tk.Frame(settings_content, bg=Rhea.CARD, padx=12, pady=8)
+        hotkey_panel.pack(fill="x", pady=(12, 0))
+        hotkey_heading = tk.Label(
             hotkey_panel,
             text="PHÍM TẮT TOÀN CỤC",
-            bg="#202729",
-            fg="#d9a441",
-            font=("Segoe UI", 9, "bold"),
-        ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 2))
-        tk.Label(hotkey_panel, text="Hành động", bg="#202729", fg="#81908e", anchor="w").grid(row=1, column=0, sticky="w")
-        tk.Label(hotkey_panel, text="Tổ hợp", bg="#202729", fg="#81908e", anchor="w").grid(row=1, column=1, sticky="w")
-        tk.Label(hotkey_panel, text="Phím", bg="#202729", fg="#81908e", anchor="w").grid(row=1, column=2, sticky="w")
-        tk.Label(hotkey_panel, text="Bật / tạm dừng", bg="#202729", fg="#f2f0e8", font=("Segoe UI", 9)).grid(row=2, column=0, sticky="w", pady=1)
-        tk.Label(hotkey_panel, text="Dừng ngay", bg="#202729", fg="#f2f0e8", font=("Segoe UI", 9)).grid(row=3, column=0, sticky="w", pady=1)
+            bg=Rhea.CARD,
+            fg=Rhea.MUTED_FOREGROUND,
+            font=("Segoe UI", 10, "bold"),
+        )
+        hotkey_headings = [
+            tk.Label(
+                hotkey_panel, text=text, bg=Rhea.CARD, fg=Rhea.MUTED_FOREGROUND, font=("Segoe UI", 9),
+                anchor="w",
+            )
+            for text in ("Hành động", "Tổ hợp", "Phím")
+        ]
+        hotkey_actions = [
+            tk.Label(
+                hotkey_panel, text=text, bg=Rhea.CARD, fg=Rhea.FOREGROUND, font=("Segoe UI", 9),
+                anchor="w",
+            )
+            for text in ("Bắt đầu / dừng", "Dừng ngay")
+        ]
 
         self.hotkey_combos = []
         for row, modifier_var, key_var in (
@@ -1856,85 +2332,507 @@ class SkillController:
             self.hotkey_combos.extend((modifier_combo, key_combo))
 
         hotkey_panel.grid_columnconfigure(0, weight=1)
-        self.reset_button = RoundedButton(
-            hotkey_panel,
-            text="ĐẶT LẠI",
-            command=self.reset_defaults,
-            bg="#313a3b",
-            fg="#f2f0e8",
-            activebackground="#414c4c",
-            activeforeground="#ffffff",
-            font=("Segoe UI", 9, "bold"),
-            padx=12,
-            pady=4,
-        )
-        self.reset_button.grid(row=4, column=0, sticky="w", pady=(4, 0))
-        self.fixed_run_configuration_controls.append((self.reset_button, tk.NORMAL))
         self.apply_hotkeys_button = RoundedButton(
             hotkey_panel,
             text="ÁP DỤNG PHÍM TẮT",
             command=self.apply_hotkeys,
-            bg="#313a3b",
-            fg="#f2f0e8",
-            activebackground="#414c4c",
-            activeforeground="#ffffff",
+            bg=Rhea.SECONDARY,
+            fg=Rhea.FOREGROUND,
+            activebackground=Rhea.SECONDARY_HOVER,
+            activeforeground=Rhea.BRIGHT,
             font=("Segoe UI", 9, "bold"),
             padx=12,
             pady=4,
         )
-        self.apply_hotkeys_button.grid(row=4, column=1, columnspan=2, sticky="e", pady=(4, 0))
+        def layout_hotkeys(_event=None):
+            action_width = max(label.winfo_reqwidth() for label in hotkey_actions + hotkey_headings[:1])
+            modifier_width = max(widget.winfo_reqwidth() for widget in self.hotkey_combos[::2])
+            key_width = max(widget.winfo_reqwidth() for widget in self.hotkey_combos[1::2])
+            compact = action_width + modifier_width + key_width + 40 > hotkey_panel.winfo_width()
+            if getattr(hotkey_panel, "_compact_layout", None) == compact:
+                return
+            hotkey_panel._compact_layout = compact
+            if compact:
+                hotkey_heading.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
+                for heading in hotkey_headings:
+                    heading.grid_remove()
+                for index, action in enumerate(hotkey_actions):
+                    action.grid(row=2 * index + 1, column=0, columnspan=2, sticky="w", pady=(6, 2))
+                    modifier, key = self.hotkey_combos[2 * index:2 * index + 2]
+                    modifier.grid(row=2 * index + 2, column=0, sticky="w", padx=(0, 8))
+                    key.grid(row=2 * index + 2, column=1, sticky="w")
+                self.apply_hotkeys_button.grid(row=5, column=0, columnspan=2, sticky="e", pady=(8, 0))
+            else:
+                hotkey_heading.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 4))
+                for column, heading in enumerate(hotkey_headings):
+                    heading.grid(row=1, column=column, sticky="w")
+                for index, action in enumerate(hotkey_actions):
+                    action.grid(row=index + 2, column=0, columnspan=1, sticky="w", pady=1)
+                    modifier, key = self.hotkey_combos[2 * index:2 * index + 2]
+                    modifier.grid(row=index + 2, column=1, sticky="w", padx=(0, 8))
+                    key.grid(row=index + 2, column=2, sticky="w")
+                self.apply_hotkeys_button.grid(row=4, column=1, columnspan=2, sticky="e", pady=(4, 0))
 
-        button_row = tk.Frame(content, bg="#171b1d")
+        hotkey_panel.bind("<Configure>", layout_hotkeys)
+        for action in hotkey_actions:
+            action.bind("<Configure>", layout_hotkeys)
+        layout_hotkeys()
+
+        self.reset_button = RoundedButton(
+            settings_content,
+            text="Đặt lại mặc định",
+            command=self.reset_defaults,
+            bg=Rhea.SECONDARY,
+            fg=Rhea.FOREGROUND,
+            activebackground=Rhea.SECONDARY_HOVER,
+            activeforeground=Rhea.BRIGHT,
+            font=("Segoe UI", 9, "bold"),
+            padx=12,
+            pady=4,
+        )
+        self.reset_button.pack(anchor="e", pady=(12, 0))
+        self.fixed_run_configuration_controls.append((self.reset_button, tk.NORMAL))
+        self.update_events = queue.Queue()
+        self.update_offer = None
+        self.update_package = None
+        self.update_intent = False
+        self.update_state = None
+        self.update_progress_value = 0
+        self._build_about(about_content)
+        self.update_notice = RoundedButton(
+            footer,
+            text="Có bản cập nhật",
+            command=self._show_update_page,
+            bg=Rhea.SECONDARY,
+            fg=Rhea.FOCUS,
+            activebackground=Rhea.SECONDARY_HOVER,
+            activeforeground=Rhea.BRIGHT,
+            font=("Segoe UI", 9, "bold"),
+            padx=12,
+            pady=4,
+        )
+
+        button_row = tk.Frame(footer, bg=Rhea.BACKGROUND)
         button_row.pack(fill="x", pady=(8, 0))
         self.toggle_button = RoundedButton(
             button_row,
-            text="BẬT / TẠM DỪNG · Ctrl+Alt+F6",
+            text="BẮT ĐẦU",
             command=self.toggle,
-            bg="#d9a441",
-            fg="#171b1d",
-            activebackground="#edbd59",
-            activeforeground="#171b1d",
+            bg=Rhea.PRIMARY,
+            fg=Rhea.PRIMARY_FOREGROUND,
+            activebackground=Rhea.PRIMARY_HOVER,
+            activeforeground=Rhea.PRIMARY_FOREGROUND,
             font=("Segoe UI", 10, "bold"),
             pady=6,
+            main_action=True,
         )
-        self.toggle_button.pack(side="left", fill="x", expand=True, padx=(0, 7))
         self.stop_button = RoundedButton(
             button_row,
-            text="DỪNG NGAY · Ctrl+Alt+F7",
+            text="DỪNG NGAY",
             command=self.stop,
-            bg="#313a3b",
-            fg="#f2f0e8",
-            activebackground="#414c4c",
-            activeforeground="#ffffff",
+            bg=Rhea.SECONDARY,
+            fg=Rhea.FOREGROUND,
+            activebackground=Rhea.SECONDARY_HOVER,
+            activeforeground=Rhea.BRIGHT,
             font=("Segoe UI", 10, "bold"),
             pady=6,
+            main_action=True,
         )
-        self.stop_button.pack(side="left", fill="x", expand=True, padx=(7, 0))
 
-        status_bar = tk.Frame(content, bg="#202729", padx=10, pady=6)
+        def layout_actions(_event=None):
+            width = max(self.toggle_button.winfo_reqwidth(), self.stop_button.winfo_reqwidth())
+            side_by_side = button_row.winfo_width() >= 2 * width + 14
+            layout = (side_by_side, width)
+            if getattr(button_row, "_action_layout", None) == layout:
+                return
+            button_row._action_layout = layout
+            button_row.columnconfigure(0, minsize=width + (14 if side_by_side else 0))
+            button_row.columnconfigure(1, minsize=width if side_by_side else 0)
+            self.toggle_button.grid(
+                row=0, column=0, sticky="ew", padx=(0, 14 if side_by_side else 0)
+            )
+            self.stop_button.grid(
+                row=0 if side_by_side else 1,
+                column=1 if side_by_side else 0,
+                sticky="ew",
+                pady=(0 if side_by_side else 4, 0),
+            )
+
+        button_row.bind("<Configure>", layout_actions)
+        self.toggle_button.bind("<Configure>", layout_actions, add="+")
+        self.stop_button.bind("<Configure>", layout_actions, add="+")
+        self._layout_main_actions = layout_actions
+        layout_actions()
+
+        status_bar = tk.Frame(footer, bg=Rhea.CARD, padx=10, pady=6)
         status_bar.pack(fill="x", pady=(6, 0))
         self.runtime_state_label = tk.Label(
-            status_bar, bg="#202729", font=("Segoe UI", 10, "bold"), anchor="w"
+            status_bar, bg=Rhea.CARD, font=("Segoe UI", 10, "bold"), anchor="w"
         )
         self.runtime_state_label.pack(fill="x")
-        tk.Label(
+        status_label = tk.Label(
             status_bar,
             textvariable=self.status,
-            bg="#202729",
-            fg="#c6cfca",
+            bg=Rhea.CARD,
+            fg=Rhea.SECONDARY_FOREGROUND,
             font=("Segoe UI", 9),
             anchor="w",
             justify="left",
-            wraplength=420,
-        ).pack(fill="x", pady=(2, 0))
+        )
+        status_label.pack(fill="x", pady=(2, 0))
+        status_label.bind(
+            "<Configure>", lambda event: status_label.configure(wraplength=max(1, event.width - 4))
+        )
 
+    def _make_workspace_page(self, label):
+        viewport = tk.Frame(self.workspace, bg=Rhea.BACKGROUND)
+        self.workspace.add(viewport, text=self._tr(label))
+        self.workspace_labels[str(viewport)] = label
+        viewport.columnconfigure(0, weight=1)
+        viewport.rowconfigure(0, weight=1)
+        canvas = tk.Canvas(
+            viewport,
+            bg=Rhea.BACKGROUND,
+            bd=0,
+            highlightthickness=0,
+            width=1,
+            height=1,
+            yscrollincrement=1,
+            takefocus=False,
+        )
+        canvas.grid(row=0, column=0, sticky="nsew")
+        scrollbar = ttk.Scrollbar(
+            viewport, orient="vertical", command=canvas.yview, takefocus=False
+        )
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        scrollbar.grid_remove()
+        canvas.configure(yscrollcommand=scrollbar.set)
+        content = tk.Frame(canvas, bg=Rhea.BACKGROUND, padx=2, pady=12)
+        item = canvas.create_window(0, 0, window=content, anchor="nw")
+        self.workspace_pages[str(viewport)] = (canvas, scrollbar, item)
+        canvas.bind("<Configure>", lambda _event: self._resize_main_viewport())
+        content.bind("<Configure>", lambda _event: self._resize_main_viewport())
+        return viewport, content
+
+    def _sync_workspace(self, _event=None):
+        page = self.workspace.select()
+        if page:
+            self.main_canvas, self.main_scrollbar, self.main_content_window = self.workspace_pages[
+                page
+            ]
+            self._resize_main_viewport()
+
+    def _build_about(self, parent):
+        summary = tk.Frame(parent, bg=Rhea.CARD, padx=14, pady=12)
+        summary.pack(fill="x")
         tk.Label(
-            content,
-            text="Chỉ gửi phím khi game đã chọn đang ở trước.",
-            bg="#171b1d",
-            fg="#81908e",
-            font=("Segoe UI", 9),
-        ).pack(anchor="w", pady=(2, 0))
+            summary, text="Auto Skill", bg=Rhea.CARD, fg=Rhea.FOREGROUND, font=("Segoe UI", 14, "bold")
+        ).pack(anchor="w")
+        self.about_version = tk.Label(summary, bg=Rhea.CARD, fg=Rhea.SECONDARY_FOREGROUND, font=("Segoe UI", 10))
+        self.about_version.pack(anchor="w", pady=(2, 8))
+        if portable_update.PREVIEW_TAG:
+            tk.Label(
+                summary,
+                text="Kênh thử nghiệm",
+                bg=Rhea.CARD,
+                fg=Rhea.FOCUS,
+                font=("Segoe UI", 9, "bold"),
+            ).pack(anchor="w", pady=(0, 6))
+        description = tk.Label(
+            summary,
+            text="Gửi phím theo hồ sơ cho cửa sổ bạn chọn.",
+            bg=Rhea.CARD,
+            fg=Rhea.FOREGROUND,
+            font=("Segoe UI", 10),
+            anchor="w",
+            justify="left",
+        )
+        description.pack(fill="x")
+        description.bind(
+            "<Configure>",
+            lambda event: description.configure(wraplength=max(1, event.width - 2)),
+        )
+        tk.Label(
+            parent,
+            text="Bản mới trên GitHub",
+            bg=Rhea.BACKGROUND,
+            fg=Rhea.FOREGROUND,
+            font=("Segoe UI", 10, "bold"),
+        ).pack(anchor="w", pady=(16, 6))
+        self.releases_button = RoundedButton(
+            parent,
+            text="Mở GitHub Releases",
+            command=self._open_releases,
+            bg=Rhea.SECONDARY,
+            fg=Rhea.FOREGROUND,
+            activebackground=Rhea.SECONDARY_HOVER,
+            activeforeground=Rhea.BRIGHT,
+            font=("Segoe UI", 9, "bold"),
+            padx=12,
+            pady=4,
+        )
+        self.update_text = tk.StringVar()
+        self.update_label = tk.Label(
+            parent,
+            bg=Rhea.BACKGROUND,
+            fg=Rhea.SECONDARY_FOREGROUND,
+            font=("Segoe UI", 10),
+            anchor="w",
+            justify="left",
+            textvariable=self.update_text,
+        )
+        self.update_label.bind(
+            "<Configure>",
+            lambda event: self.update_label.configure(wraplength=max(1, event.width - 2)),
+        )
+        self.update_progress = ttk.Progressbar(parent, maximum=100)
+        self.update_progress_running = False
+        self.update_actions = tk.Frame(parent, bg=Rhea.BACKGROUND)
+        self.update_actions.pack(fill="x")
+        self.check_update_button = RoundedButton(
+            self.update_actions,
+            text="Kiểm tra cập nhật",
+            command=self._check_update,
+            bg=Rhea.SECONDARY,
+            fg=Rhea.FOREGROUND,
+            activebackground=Rhea.SECONDARY_HOVER,
+            activeforeground=Rhea.BRIGHT,
+            font=("Segoe UI", 9, "bold"),
+            padx=12,
+            pady=4,
+        )
+        self.install_update_button = RoundedButton(
+            self.update_actions,
+            text="Cài và khởi động lại",
+            command=self._request_install,
+            bg=Rhea.PRIMARY,
+            fg=Rhea.PRIMARY_FOREGROUND,
+            activebackground=Rhea.PRIMARY_HOVER,
+            activeforeground=Rhea.PRIMARY_FOREGROUND,
+            font=("Segoe UI", 9, "bold"),
+            padx=12,
+            pady=4,
+        )
+        self.releases_button.pack(anchor="w", pady=(6, 0))
+
+    def _show_update_page(self):
+        self.workspace.select(self.about_page)
+        self._sync_workspace()
+        self.install_update_button.focus_set()
+
+    def _set_update_state(self, state, version=None):
+        self.update_state = state, version
+        self._render_update()
+
+    def _render_update(self):
+        state, version = self.update_state or ("idle", None)
+        text = {
+            "checking": "Đang kiểm tra",
+            "downloading": "Đang tải bản {version}",
+            "verifying": "Đang xác minh bản {version}",
+            "ready": "Sẵn sàng cài bản {version}",
+            "installed": "Đã cập nhật lên {version}",
+            "latest": "Bạn đang dùng bản mới nhất của kênh này.",
+            "release_missing": "Chưa có bản phát hành.",
+            "preview_missing": "Không tìm thấy bản thử trên GitHub.",
+            "error": "Không kiểm tra được. Thử lại sau.",
+            "download_error": "Không tải được. Thử lại sau.",
+        }.get(state)
+        self.update_text.set(self._tr(text, version=version) if text else "")
+        if text:
+            if not self.update_label.winfo_manager():
+                self.update_label.pack(fill="x", before=self.update_actions, pady=(0, 6))
+        else:
+            self.update_label.pack_forget()
+        if state in {"checking", "downloading", "verifying"}:
+            if not self.update_progress.winfo_manager():
+                self.update_progress.pack(fill="x", before=self.update_actions, pady=(0, 8))
+            if state == "checking":
+                self.update_progress.configure(mode="indeterminate")
+                if not self.update_progress_running:
+                    self.update_progress.start(12)
+                    self.update_progress_running = True
+            else:
+                self.update_progress.stop()
+                self.update_progress_running = False
+                self.update_progress.configure(mode="determinate", value=self.update_progress_value)
+        else:
+            self.update_progress.stop()
+            self.update_progress_running = False
+            self.update_progress.pack_forget()
+        if state == "ready":
+            self.check_update_button.pack_forget()
+            self.install_update_button.pack(anchor="w")
+            self.update_notice.pack(fill="x", pady=(6, 0))
+        else:
+            self.install_update_button.pack_forget()
+            self.update_notice.pack_forget()
+            if getattr(sys, "frozen", False):
+                self.check_update_button.configure(
+                    text=self._tr("Thử lại cập nhật")
+                    if state in {"error", "download_error", "release_missing", "preview_missing"}
+                    else self._tr("Kiểm tra cập nhật"),
+                    state=tk.DISABLED
+                    if state in {"checking", "downloading", "verifying"}
+                    else tk.NORMAL,
+                )
+                self.check_update_button.pack(anchor="w")
+
+    def _auto_update_check(self):
+        if (
+            self.update_state
+            and self.update_state[0] == "installed"
+            and not getattr(self, "_update_success_reported", False)
+        ):
+            self._update_success_reported = True
+        else:
+            self._check_update()
+        self.root.after(6 * 60 * 60 * 1000, self._auto_update_check)
+
+    def _check_update(self):
+        if self.closing or not getattr(sys, "frozen", False):
+            return
+        if self.update_state and self.update_state[0] in {
+            "checking", "downloading", "verifying", "ready"
+        }:
+            return
+        self.update_progress_value = 0
+        self._set_update_state("checking")
+
+        def worker():
+            offer = None
+            try:
+                offer = portable_update.check_latest(APP_VERSION)
+                if not offer:
+                    self.update_events.put(("latest", None, None))
+                    return
+                self.update_events.put(("downloading", offer, None))
+                last_percent = 0
+
+                def report_progress(received):
+                    nonlocal last_percent
+                    percent = min(100, received * 100 // offer.size)
+                    if percent > last_percent:
+                        last_percent = percent
+                        self.update_events.put(("progress", offer, percent))
+
+                package = portable_update.get_package(offer, progress=report_progress)
+            except portable_update.ReleaseUnavailable as missing:
+                self.update_events.put(
+                    ("preview_missing" if missing.preview else "release_missing", None, None)
+                )
+            except (OSError, ValueError):
+                self.update_events.put(("download_error" if offer else "error", None, None))
+            else:
+                self.update_events.put(("ready", offer, package))
+
+        threading.Thread(target=worker, daemon=True).start()
+        self.root.after(100, self._poll_update)
+
+    def _poll_update(self):
+        try:
+            while True:
+                state, offer, package = self.update_events.get_nowait()
+                if state == "progress":
+                    self.update_progress_value = package
+                    state = "verifying" if package == 100 else "downloading"
+                elif state == "ready":
+                    self.update_offer, self.update_package = offer, package
+                self._set_update_state(state, offer.version if offer else None)
+        except queue.Empty:
+            pass
+        if self.update_state[0] in {"checking", "downloading", "verifying"}:
+            self.root.after(100, self._poll_update)
+
+    def _request_install(self):
+        if self.closing or self.stopping or not self.update_package or not self.update_offer:
+            return
+        if self.running or self.pending_release_keys or self.held_skill_keys:
+            self._set_status("Dừng kỹ năng trước khi cập nhật.")
+            return
+        self.update_intent = True
+        try:
+            self.close()
+        finally:
+            self.update_intent = False
+
+    def _open_releases(self):
+        if not webbrowser.open(RELEASES_URL):
+            self._showerror("Không mở được trình duyệt", RELEASES_URL, parent=self.root)
+
+    def _resize_main_viewport(self, _event=None):
+        canvas = self.main_canvas
+        if not canvas.winfo_exists():
+            return
+        content = canvas.nametowidget(canvas.itemcget(self.main_content_window, "window"))
+        available = canvas.winfo_height()
+        required = content.winfo_reqheight()
+        if self.workspace.select() == str(self.skills_page):
+            fixed = required - self.skill_canvas.winfo_reqheight()
+            skill_height = max(72, available - fixed)
+            if int(self.skill_canvas.cget("height")) != skill_height:
+                self.skill_canvas.configure(height=skill_height)
+            required = fixed + skill_height
+        height = max(available, required)
+        canvas.itemconfigure(self.main_content_window, width=canvas.winfo_width(), height=height)
+        canvas.configure(scrollregion=(0, 0, canvas.winfo_width(), height))
+        if height > available:
+            self.main_scrollbar.grid()
+        else:
+            self.main_scrollbar.grid_remove()
+            canvas.yview_moveto(0)
+
+    def _in_main_content(self, widget):
+        target = self.main_canvas.itemcget(self.main_content_window, "window")
+        while widget is not None:
+            if str(widget) == target:
+                return True
+            widget = getattr(widget, "master", None)
+        return False
+
+    def _reveal_main_control(self, event):
+        if self._in_main_content(event.widget):
+            self._resize_main_viewport()
+            self.root.after_idle(self._reveal_main_widget, event.widget)
+
+    def _reveal_main_widget(self, widget):
+        canvas = self.main_canvas
+        if (
+            not widget.winfo_exists()
+            or not self._in_main_content(widget)
+            or canvas.yview() == (0.0, 1.0)
+        ):
+            return
+        # The skill list has its own scrolling, so reveal its viewport first.
+        ancestor = widget
+        while ancestor is not None and ancestor is not self.skill_canvas:
+            ancestor = getattr(ancestor, "master", None)
+        if ancestor is not None:
+            widget = self.skill_canvas
+        # Tk can report stale screen coordinates for a canvas child clipped by the viewport.
+        top = 0
+        part = widget
+        while part.master is not canvas:
+            top += part.winfo_y()
+            part = part.master
+        bottom = top + widget.winfo_height()
+        limit = canvas.bbox(self.main_content_window)
+        if limit:
+            if top < canvas.canvasy(0):
+                canvas.yview_moveto(top / limit[3])
+            elif bottom > canvas.canvasy(canvas.winfo_height()):
+                canvas.yview_moveto((bottom - canvas.winfo_height()) / limit[3])
+
+    def _scroll_main(self, event):
+        if (
+            event.delta
+            and self._in_main_content(event.widget)
+            and self.main_canvas.yview() != (0.0, 1.0)
+        ):
+            step = max(1, round(abs(event.delta) * 36 / 120))
+            self.main_canvas.yview_scroll(-step if event.delta > 0 else step, "units")
+            return "break"
+        return None
 
     def _refresh_skill_rows(self):
         for child in self.skill_rows_frame.winfo_children():
@@ -1945,6 +2843,9 @@ class SkillController:
         self.skill_key_combos = []
         self.skill_group_combos = []
         self.skill_mode_combos = []
+        self.cooldown_entries = []
+        self.skill_compact_labels = []
+        self.skill_compact_layout = None
         for index in range(len(self.enabled)):
             row = index
             first_control = len(self.skill_row_controls)
@@ -1953,12 +2854,14 @@ class SkillController:
                 variable=self.enabled[index],
                 text=str(index + 1),
                 width=3,
-                bg="#202729",
-                activebackground="#202729",
-                selectcolor="#30393a",
-                highlightthickness=0,
-                fg="#f2f0e8",
-                activeforeground="#f2f0e8",
+                bg=Rhea.CARD,
+                activebackground=Rhea.CARD,
+                selectcolor=Rhea.RAISED,
+                highlightthickness=2,
+                highlightbackground=Rhea.CARD,
+                highlightcolor=Rhea.FOCUS,
+                fg=Rhea.FOREGROUND,
+                activeforeground=Rhea.FOREGROUND,
                 font=("Segoe UI", 9),
                 anchor="w",
                 command=self._update_skill_count,
@@ -1971,11 +2874,11 @@ class SkillController:
                 textvariable=self.skill_groups[index],
                 values=tuple(self._tr(group) for group in KEY_GROUP_OPTIONS),
                 state="readonly",
-                width=9,
+                width=12,
                 style="Skill.TCombobox",
             )
             self.skill_group_combos.append(group_combo)
-            group_combo.grid(row=row, column=1, sticky="ew", padx=(0, 5), pady=1)
+            group_combo.grid(row=row, column=1, sticky="w", padx=(0, 5), pady=1)
             group_combo.bind(
                 "<<ComboboxSelected>>",
                 lambda _event, slot=index: self._skill_group_changed(slot),
@@ -1997,7 +2900,7 @@ class SkillController:
                 width=9,
                 style="Skill.TCombobox",
             )
-            key_combo.grid(row=row, column=2, sticky="ew", padx=(0, 5), pady=1)
+            key_combo.grid(row=row, column=2, sticky="w", padx=(0, 5), pady=1)
             self.skill_key_combos.append(key_combo)
             self.skill_row_controls.append((key_combo, "readonly"))
 
@@ -2010,59 +2913,54 @@ class SkillController:
                 style="Skill.TCombobox",
             )
             self.skill_mode_combos.append(mode_combo)
-            mode_combo.grid(row=row, column=3, sticky="ew", padx=(0, 5), pady=1)
+            mode_combo.grid(row=row, column=3, sticky="w", padx=(0, 5), pady=1)
             self.skill_row_controls.append((mode_combo, "readonly"))
 
-            cooldown_entry = tk.Entry(
+            cooldown_entry = ttk.Entry(
                 self.skill_rows_frame,
                 textvariable=self.cooldowns[index],
+                style="Picker.TEntry",
                 width=7,
-                bg="#242a2c",
-                fg="#f2f0e8",
-                insertbackground="#f2f0e8",
-                relief="flat",
-                font=("Segoe UI", 9),
                 justify="center",
             )
-            cooldown_entry.grid(row=row, column=4, sticky="ew", padx=(0, 5), pady=1)
+            cooldown_entry.grid(row=row, column=4, sticky="w", padx=(0, 5), pady=1)
             self.skill_row_controls.append((cooldown_entry, tk.NORMAL))
+            self.cooldown_entries.append(cooldown_entry)
 
             remove_state = tk.NORMAL if len(self.enabled) > 1 else tk.DISABLED
-            remove_button = tk.Button(
+            remove_button = ttk.Button(
                 self.skill_rows_frame,
                 command=lambda slot=index: self.remove_skill(slot),
-                width=10,
+                width=8,
                 state=remove_state,
-                bg="#313a3b",
-                fg="#f2f0e8",
-                activebackground="#414c4c",
-                activeforeground="#ffffff",
-                disabledforeground="#81908e",
-                highlightbackground="#202729",
-                highlightcolor="#d9a441",
-                highlightthickness=2,
-                borderwidth=0,
-                relief="flat",
-                font=("Segoe UI", 8),
+                style="Picker.TButton",
             )
             remove_button.grid(row=row, column=5, sticky="ew", pady=1)
             remove_button.bind("<Return>", lambda event: event.widget.invoke())
             self.remove_skill_buttons.append(remove_button)
             self.skill_row_controls.append((remove_button, remove_state))
 
+            self.skill_compact_labels.append([
+                tk.Label(
+                    self.skill_rows_frame,
+                    text=self._tr(heading),
+                    bg=Rhea.CARD,
+                    fg=Rhea.MUTED_FOREGROUND,
+                    font=("Segoe UI", 9),
+                    anchor="w",
+                )
+                for heading in self.skill_headings[1:]
+            ])
             for control, _state in self.skill_row_controls[first_control:]:
-                control.bind("<FocusIn>", lambda _event, slot=index: self._reveal_skill_row(slot), add="+")
+                control.bind(
+                    "<FocusIn>",
+                    lambda event, slot=index: self._reveal_skill_row(slot, event.widget),
+                    add="+",
+                )
                 if not isinstance(control, ttk.Combobox):
                     control.bind("<MouseWheel>", self._scroll_skill_rows)
 
-        column_widths = tuple(
-            self.skill_row_controls[column][0].winfo_reqwidth() + padding
-            for column, padding in enumerate((4, 5, 5, 5, 5, 0))
-        )
-        column_weights = (0, 1, 1, 0, 1, 0)
-        for column, (width, weight) in enumerate(zip(column_widths, column_weights)):
-            minimum_width = width if column in (0, 3, 5) else 1
-            self.skill_rows_frame.grid_columnconfigure(column, minsize=minimum_width, weight=weight)
+        self._layout_skill_controls(self.skill_canvas.winfo_width())
         self._update_skill_count()
         self.add_skill_button.configure(
             state=tk.NORMAL if len(self.enabled) < len(KEY_BINDINGS) else tk.DISABLED
@@ -2090,18 +2988,24 @@ class SkillController:
 
     def _scroll_skill_rows(self, event):
         first, last = self.skill_canvas.yview()
-        if event.delta and (first > 0 or last < 1):
-            step = max(1, round(abs(event.delta) * 36 / 120))
-            self.skill_canvas.yview_scroll(-step if event.delta > 0 else step, "units")
-            return "break"
-        return None
+        can_scroll = (event.delta > 0 and first > 0) or (event.delta < 0 and last < 1)
+        if not can_scroll:
+            return None
+        step = max(1, round(abs(event.delta) * 36 / 120))
+        self.skill_canvas.yview_scroll(-step if event.delta > 0 else step, "units")
+        return "break"
 
-    def _reveal_skill_row(self, index):
+    def _reveal_skill_row(self, index, widget=None):
         canvas = self.skill_canvas
         bounds = canvas.bbox(self.skill_canvas_window)
         if bounds is None or index >= len(self.enabled):
             return
-        _left, top, _width, height = self.skill_rows_frame.grid_bbox(0, index, 5, index)
+        if self.skill_compact_layout and widget is not None:
+            top, height = widget.winfo_y(), widget.winfo_height()
+        else:
+            stride = 5 if self.skill_compact_layout else 1
+            row = index * stride
+            _left, top, _width, height = self.skill_rows_frame.grid_bbox(0, row, 5, row + stride - 1)
         y0, y1 = bounds[1], bounds[3]
         view_top = canvas.canvasy(0)
         view_bottom = canvas.canvasy(canvas.winfo_height())
@@ -2111,8 +3015,62 @@ class SkillController:
             canvas.yview_moveto((top - y0) / (y1 - y0))
         elif top + height > view_bottom:
             canvas.yview_moveto((top + height - canvas.winfo_height() - y0) / (y1 - y0))
+    def _layout_skill_controls(self, width):
+        if not self.skill_row_controls:
+            return
+        rows = [
+            self.skill_row_controls[offset:offset + 6]
+            for offset in range(0, len(self.skill_row_controls), 6)
+        ]
+        column_widths = [
+            max(control.winfo_reqwidth() for control, _state in column)
+            for column in zip(*rows)
+        ]
+        for index, label in enumerate(self.skill_headings):
+            # Reserve space for either language, without a measurement loop when translated.
+            column_widths[index] = max(
+                column_widths[index],
+                self.skill_header_font.measure(label) + 4,
+                self.skill_header_font.measure(ENGLISH_TEXT.get(label, label)) + 4,
+            )
+        gaps = (4, 5, 5, 5, 5, 0)
+        minimums = [value + gap for value, gap in zip(column_widths, gaps)]
+        compact = width < sum(minimums)
+        if self.skill_compact_layout == compact:
+            return
+        self.skill_compact_layout = compact
+        for column in range(6):
+            self.skill_rows_frame.grid_columnconfigure(
+                column,
+                minsize=0 if compact else minimums[column],
+                weight=int(compact and column == 1),
+            )
+        if compact:
+            self.skill_header_frame.grid_remove()
+        else:
+            self.skill_header_frame.grid()
+        for index, row in enumerate(rows):
+            labels = self.skill_compact_labels[index]
+            if compact:
+                base = index * 5
+                row[0][0].grid(row=base, column=0, sticky="w", padx=(0, 8), pady=(8, 2))
+                row[-1][0].grid(row=base, column=1, sticky="e", padx=0, pady=(8, 2))
+                for field, (label, (control, _state)) in enumerate(zip(labels, row[1:-1]), start=1):
+                    label.grid(row=base + field, column=0, sticky="w", padx=(0, 8), pady=2)
+                    control.grid(row=base + field, column=1, sticky="ew", padx=0, pady=2)
+            else:
+                for label in labels:
+                    label.grid_remove()
+                for column, ((control, _state), gap) in enumerate(zip(row, gaps)):
+                    control.grid(
+                        row=index, column=column, sticky="w",
+                        padx=(0, gap), pady=1,
+                    )
+        self.root.after_idle(self._sync_skill_header_positions)
+
 
     def _skill_canvas_configured(self, event):
+        self._layout_skill_controls(event.width)
         self.skill_canvas.itemconfigure(self.skill_canvas_window, width=event.width)
         self.root.after_idle(self._update_skill_scrollbar)
         self.root.after_idle(self._sync_skill_header_positions)
@@ -2122,7 +3080,11 @@ class SkillController:
         self.root.after_idle(self._sync_skill_header_positions)
 
     def _sync_skill_header_positions(self):
-        if not self.skill_header_frame.winfo_exists() or not self.skill_row_controls:
+        if (
+            self.skill_compact_layout
+            or not self.skill_header_frame.winfo_exists()
+            or not self.skill_row_controls
+        ):
             return
         header_x = self.skill_header_frame.winfo_rootx()
         positions = []
@@ -2130,14 +3092,14 @@ class SkillController:
         for index, label in enumerate(self.skill_header_labels):
             control = self.skill_row_controls[index][0]
             x = control.winfo_rootx() - header_x
-            width = max(1, control.winfo_width())
-            label.configure(
-                wraplength=0 if index == len(self.skill_header_labels) - 1 else width,
-                anchor="center" if index == len(self.skill_header_labels) - 1 else "w",
-            )
+            column_width = self.skill_rows_frame.grid_bbox(index, 0)[2]
+            width = max(1, control.winfo_width(), column_width - 5)
+            label.configure(wraplength=width, anchor="w")
             header_height = max(header_height, label.winfo_reqheight())
             positions.append((label, x, width))
-        self.skill_header_frame.configure(height=header_height)
+        if int(self.skill_header_frame.cget("height")) != header_height:
+            self.skill_header_frame.configure(height=header_height)
+            self.root.after_idle(self._resize_main_viewport)
         for label, x, width in positions:
             label.place(x=x, y=0, width=width, height=header_height)
 
@@ -2182,6 +3144,15 @@ class SkillController:
         self.skill_next_press_at.append(0.0)
         self.cooldown_values.append(0.0)
         self._refresh_skill_rows()
+        index = len(self.enabled) - 1
+        control = self.skill_group_combos[index]
+
+        def focus_new_row():
+            if control.winfo_exists() and not self.running:
+                self._reveal_skill_row(index)
+                control.focus_set()
+
+        self.root.after_idle(focus_new_row)
         self._save_settings()
         return True
 
@@ -2193,8 +3164,13 @@ class SkillController:
 
         focus_was_in_list = self.root.focus_get() in self.skill_rows_frame.winfo_children()
         for values in (
-            self.enabled, self.skill_groups, self.skill_keys, self.cooldowns, self.skill_modes,
-            self.skill_next_press_at, self.cooldown_values,
+            self.enabled,
+            self.skill_groups,
+            self.skill_keys,
+            self.cooldowns,
+            self.skill_modes,
+            self.skill_next_press_at,
+            self.cooldown_values,
         ):
             values.pop(index)
         self._refresh_skill_rows()
@@ -2254,7 +3230,7 @@ class SkillController:
             return False
         if name in self.profiles and not self._askyesno(
             "Ghi đè profile",
-            f"Profile '{name}' đã tồn tại. Ghi đè?",
+            f"Hồ sơ '{name}' đã tồn tại. Ghi đè?",
             parent=self.root,
         ):
             return False
@@ -2275,7 +3251,7 @@ class SkillController:
         previous_profile = self._profile_from_current()
         if self._profile_has_unsaved_changes():
             save_changes = self._askyesnocancel(
-                "Profile chưa lưu",
+                "Hồ sơ chưa lưu",
                 f"Lưu thay đổi của profile '{previous_active_name}' trước khi tạo profile mới?\n\n"
                 "Chọn Không để bỏ thay đổi hoặc Hủy để ở lại profile hiện tại.",
                 parent=self.root,
@@ -2308,7 +3284,7 @@ class SkillController:
 
         old_name = self.active_profile_name
         name = self._askstring(
-            "Đổi tên profile",
+            "Đổi tên hồ sơ",
             "Tên mới:",
             initialvalue=old_name,
             parent=self.root,
@@ -2319,22 +3295,8 @@ class SkillController:
         if not name or name == old_name:
             return False
         if name in self.profiles:
-            self._showerror("Tên đã tồn tại", f"Profile '{name}' đã tồn tại.", parent=self.root)
+            self._showerror("Tên đã tồn tại", f"Hồ sơ '{name}' đã tồn tại.", parent=self.root)
             return False
-
-        if self._profile_has_unsaved_changes():
-            save_changes = self._askyesnocancel(
-                "Profile chưa lưu",
-                f"Lưu thay đổi của profile '{old_name}' trước khi đổi tên?\n\n"
-                "Chọn Không để bỏ thay đổi hoặc Hủy để giữ nguyên tên.",
-                parent=self.root,
-            )
-            if save_changes is None:
-                return False
-            if save_changes and not self._persist_profile(old_name):
-                return False
-            if not save_changes:
-                self._apply_profile_data(old_name, self.profiles[old_name])
 
         profile = self.profiles.pop(old_name)
         self.profiles[name] = profile
@@ -2345,13 +3307,14 @@ class SkillController:
         if not profiles_saved or not self._save_settings():
             self.profiles.pop(name, None)
             self.profiles[old_name] = profile
-            self._apply_profile_data(old_name, profile)
+            self.active_profile_name = old_name
+            self.profile_name.set(old_name)
             self._refresh_profile_choices()
             if profiles_saved and self._save_profiles():
                 self._save_settings()
             return False
 
-        self._set_status("Đã đổi tên profile thành: {name}", name=name)
+        self._set_status("Đã đổi tên hồ sơ thành: {name}", name=name)
         return True
 
     def load_selected_profile(self):
@@ -2360,12 +3323,14 @@ class SkillController:
         name = self.profile_name.get()
         profile = self.profiles.get(name)
         if not isinstance(profile, dict):
-            self._showerror("Không tìm thấy profile", "Chọn một cấu hình đã lưu để nạp.", parent=self.root)
+            self._showerror(
+                "Không tìm thấy profile", "Chọn một cấu hình đã lưu để nạp.", parent=self.root
+            )
             return False
 
         if self._profile_has_unsaved_changes():
             save_changes = self._askyesnocancel(
-                "Profile chưa lưu",
+                "Hồ sơ chưa lưu",
                 f"Lưu thay đổi của profile '{self.active_profile_name}' trước khi chuyển?\n\n"
                 "Chọn Không để bỏ thay đổi hoặc Hủy để ở lại profile hiện tại.",
                 parent=self.root,
@@ -2429,24 +3394,14 @@ class SkillController:
         if name not in self.profiles:
             return False
         if len(self.profiles) <= 1:
-            self._showerror("Không thể xóa", "Cần giữ lại ít nhất một profile.", parent=self.root)
+            self._showerror("Không thể xóa", "Cần giữ lại ít nhất một hồ sơ.", parent=self.root)
             return False
-        if not self._askyesno("Xóa profile", f"Xóa profile '{name}'?", parent=self.root):
+        dirty = name == self.active_profile_name and self._profile_has_unsaved_changes()
+        prompt = "Xóa hồ sơ ‘{name}’ và bỏ thay đổi chưa lưu?" if dirty else "Xóa hồ sơ ‘{name}’?"
+        if not self._askyesno(
+            "Xóa hồ sơ", self._tr(prompt, name=name), parent=self.root, delete=True
+        ):
             return False
-
-        if name == self.active_profile_name and self._profile_has_unsaved_changes():
-            save_changes = self._askyesnocancel(
-                "Profile chưa lưu",
-                f"Lưu thay đổi của profile '{name}' trước khi xóa?\n\n"
-                "Chọn Không để bỏ thay đổi hoặc Hủy để giữ profile.",
-                parent=self.root,
-            )
-            if save_changes is None:
-                return False
-            if save_changes and not self._persist_profile(name):
-                return False
-            if not save_changes:
-                self._apply_profile_data(name, self.profiles[name])
 
         deleted_profile = self.profiles.pop(name)
         previous_active_name = self.active_profile_name
@@ -2464,12 +3419,17 @@ class SkillController:
         if name == previous_active_name:
             self._apply_profile_data(replacement_name, self.profiles[replacement_name])
             self._save_settings()
-            self._set_status("Đã xóa profile {name}; đã nạp {replacement}", name=name, replacement=replacement_name)
+            self._set_status(
+                "Đã xóa hồ sơ {name}; đã nạp {replacement}", name=name, replacement=replacement_name
+            )
         return True
 
     def _current_hotkey_specs(self):
         return {
-            HOTKEY_TOGGLE: (self._canonical_text(self.toggle_modifier.get()), self.toggle_key.get()),
+            HOTKEY_TOGGLE: (
+                self._canonical_text(self.toggle_modifier.get()),
+                self.toggle_key.get(),
+            ),
             HOTKEY_STOP: (self._canonical_text(self.stop_modifier.get()), self.stop_key.get()),
         }
 
@@ -2537,7 +3497,14 @@ class SkillController:
                         restore_failure = None
                     current_specs = previous_specs
                     self.hotkey_events.put(
-                        ("apply_failed", failure, requested_specs, previous_specs, restore_failure, registered.copy())
+                        (
+                            "apply_failed",
+                            failure,
+                            requested_specs,
+                            previous_specs,
+                            restore_failure,
+                            registered.copy(),
+                        )
                     )
                 else:
                     current_specs = requested_specs.copy()
@@ -2556,11 +3523,10 @@ class SkillController:
         return f"Không đăng ký được {label}: {reason} · Dùng nút trong cửa sổ"
 
     def _update_hotkey_labels(self):
-        toggle_label = self._format_hotkey(self.hotkey_specs[HOTKEY_TOGGLE])
-        stop_label = self._format_hotkey(self.hotkey_specs[HOTKEY_STOP])
-        toggle_text = "TẠM DỪNG" if self.running else "BẬT / TẠM DỪNG"
-        self.toggle_button.configure(text=f"{self._tr(toggle_text)} · {toggle_label}")
-        self.stop_button.configure(text=f"{self._tr('DỪNG NGAY')} · {stop_label}")
+        toggle_text = "DỪNG" if self.running else "BẮT ĐẦU"
+        self.toggle_button.configure(text=self._tr(toggle_text))
+        self.stop_button.configure(text=self._tr("DỪNG NGAY"))
+        self._layout_main_actions()
 
     def apply_hotkeys(self):
         requested_specs = self._current_hotkey_specs()
@@ -2591,7 +3557,10 @@ class SkillController:
 
             elif event_type == "registered":
                 self.registered_hotkeys = event[1]
-                labels = ", ".join(self._format_hotkey(self.hotkey_specs[hotkey_id]) for hotkey_id in self.registered_hotkeys)
+                labels = ", ".join(
+                    self._format_hotkey(self.hotkey_specs[hotkey_id])
+                    for hotkey_id in self.registered_hotkeys
+                )
                 self._set_status("Đã đăng ký phím tắt: {labels}", labels=labels)
 
             elif event_type == "registration_error":
@@ -2604,7 +3573,9 @@ class SkillController:
                 self._update_hotkey_labels()
                 if self._save_settings():
                     self._set_status("Đã áp dụng phím tắt mới")
-                    self._showinfo("Đã cập nhật", "Phím tắt mới đã được áp dụng và lưu.", parent=self.root)
+                    self._showinfo(
+                        "Đã cập nhật", "Phím tắt mới đã được áp dụng và lưu.", parent=self.root
+                    )
                 else:
                     self._showerror(
                         "Không lưu được phím tắt",
@@ -2622,7 +3593,9 @@ class SkillController:
                 self._set_status(self._registration_error_text(*failure, requested_specs))
                 self._showerror("Không áp dụng được phím tắt", self.status.get(), parent=self.root)
                 if restore_failure:
-                    self._set_status(self._registration_error_text(*restore_failure, previous_specs))
+                    self._set_status(
+                        self._registration_error_text(*restore_failure, previous_specs)
+                    )
 
         self.root.after(40, self._poll_hotkeys)
 
@@ -2636,45 +3609,83 @@ class SkillController:
         for control, enabled_state in self.run_configuration_controls:
             control.configure(state=tk.DISABLED if locked else enabled_state)
 
+    def _show_field_error(self, control, title, message, slot=None):
+        self._showerror(title, message, parent=self.root)
+        if self.closing or self.running or not control.winfo_exists():
+            return
+        page = control
+        while page is not None and str(page) not in self.workspace_pages:
+            page = getattr(page, "master", None)
+        if page is not None:
+            self.workspace.select(page)
+            self._sync_workspace()
+            self.root.update_idletasks()
+        if slot is not None:
+            self._reveal_skill_row(slot)
+        control.focus_set()
+        if isinstance(control, ttk.Entry) and not isinstance(control, ttk.Combobox):
+            control.selection_range(0, tk.END)
+
+    def _validate_skill_selection(self, enabled_slots):
+        if not enabled_slots:
+            self._show_field_error(
+                self.skill_row_controls[0][0],
+                "Chưa chọn kỹ năng",
+                "Hãy bật ít nhất một ô kỹ năng.",
+                slot=0,
+            )
+            return False
+        seen = set()
+        for index in enabled_slots:
+            key = self._canonical_text(self.skill_keys[index].get())
+            if key in seen:
+                self._show_field_error(
+                    self.skill_key_combos[index],
+                    "Phím bị trùng",
+                    "Mỗi ô kỹ năng cần dùng một phím khác nhau.",
+                    slot=index,
+                )
+                return False
+            seen.add(key)
+        return True
+
+    def _read_cooldown(self, index):
+        try:
+            value = float(self.cooldowns[index].get().replace(",", "."))
+        except ValueError:
+            value = math.nan
+        if math.isfinite(value) and 0 <= value <= 3600:
+            return value
+        self._show_field_error(
+            self.cooldown_entries[index],
+            "Hồi chiêu chưa hợp lệ",
+            self._tr("Ô {slot}: nhập hồi chiêu từ 0 đến 3600 giây.", slot=index + 1),
+            slot=index,
+        )
+        return None
+
     def auto_configure(self):
         enabled_slots = [index for index in range(len(self.enabled)) if self.enabled[index].get()]
-        if not enabled_slots:
-            self._showerror("Chưa chọn kỹ năng", "Hãy bật ít nhất một ô kỹ năng.", parent=self.root)
-            return False
-
-        keys = [self._canonical_text(self.skill_keys[index].get()) for index in enabled_slots]
-        if len(set(keys)) != len(keys):
-            self._showerror("Phím bị trùng", "Mỗi ô kỹ năng cần dùng một phím khác nhau.", parent=self.root)
+        if not self._validate_skill_selection(enabled_slots):
             return False
 
         try:
             key_gap_ms = int(self.key_gap.get())
-            cooldowns = [
-                float(self.cooldowns[index].get().replace(",", "."))
-                for index in enabled_slots
-            ]
         except ValueError:
-            self._showerror(
-                "Thông số chưa hợp lệ",
-                "Kiểm tra khoảng nghỉ giữa phím và các hồi chiêu đã nhập.",
-                parent=self.root,
-            )
-            return False
-
+            key_gap_ms = 0
         if not 20 <= key_gap_ms <= 1000:
-            self._showerror(
+            self._show_field_error(
+                self.key_gap_entry,
                 "Khoảng nghỉ chưa hợp lệ",
-                "Khoảng nghỉ giữa các phím phải nằm trong khoảng 20 đến 1000 ms.",
-                parent=self.root,
+                "Khoảng cách giữa các phím phải là số nguyên từ 20 đến 1000 ms.",
             )
             return False
-        if any(not math.isfinite(value) or not 0 <= value <= 3600 for value in cooldowns):
-            self._showerror(
-                "Hồi chiêu chưa hợp lệ",
-                "Nhập thời gian hồi chiêu từ 0 đến 3600 giây.",
-                parent=self.root,
-            )
-            return False
+        cooldowns = []
+        for index in enabled_slots:
+            value = self._read_cooldown(index)
+            if value is None:
+                return False
+            cooldowns.append(value)
 
         service_ms = KEY_PRESS_HOLD_SECONDS * 1000 + key_gap_ms
         capacity_per_second = 1000 / service_ms
@@ -2695,7 +3706,9 @@ class SkillController:
 
         if default_slots:
             required_ms = (default_slots / remaining_capacity) * 1000 * AUTO_SAFETY_FACTOR
-            suggested_interval = math.ceil(required_ms / AUTO_INTERVAL_ROUNDING_MS) * AUTO_INTERVAL_ROUNDING_MS
+            suggested_interval = (
+                math.ceil(required_ms / AUTO_INTERVAL_ROUNDING_MS) * AUTO_INTERVAL_ROUNDING_MS
+            )
             if suggested_interval > 10000:
                 self._showerror(
                     "Không thể tự tính nhịp",
@@ -2764,7 +3777,9 @@ class SkillController:
         return self.apply_hotkeys()
 
     def _render_game_choice(self):
-        self.game_choice.set(Path(self.game_path).name if self.game_path else self._tr("Chưa chọn game"))
+        self.game_choice.set(
+            Path(self.game_path).name if self.game_path else self._tr("Chưa chọn game")
+        )
 
     def _choose_game(self):
         if self.running or self.stopping or self.closing or self.choosing_game:
@@ -2780,33 +3795,48 @@ class SkillController:
         if not target or not Path(target).is_file():
             self._showerror("Game không hợp lệ", "Hãy chọn tệp EXE của game.", parent=self.root)
             return
+        previous = self.game_path
         self.game_path = target
+        if not self._save_settings():
+            self.game_path = previous
+            self._showerror(
+                "Không lưu được game", "Game đã chọn không đổi. Hãy thử lại.", parent=self.root
+            )
+            return
         self._render_game_choice()
-        self._save_settings()
 
     def _pick_game_path(self):
+        opener = self.root.focus_get()
         dialog = tk.Toplevel(self.root)
+        dialog.configure(bg=Rhea.CARD)
         dialog.title(self._tr("Chọn game"))
         dialog.transient(self.root)
-        dialog.minsize(380, 275)
-        dialog.geometry("460x310")
         dialog.columnconfigure(0, weight=1)
         dialog.rowconfigure(1, weight=1)
         result = ""
         candidates = []
         rows = {}
         query = tk.StringVar(master=dialog)
-        summary = tk.StringVar(master=dialog)
-        search_frame = ttk.Frame(dialog, padding=(12, 12, 12, 0))
+        title_detail = tk.StringVar(master=dialog)
+        path_detail = tk.StringVar(master=dialog)
+        search_frame = ttk.Frame(dialog, style="Picker.TFrame", padding=(12, 12, 12, 0))
         search_frame.grid(row=0, column=0, sticky="ew")
-        ttk.Label(search_frame, text=self._tr("Tìm")).pack(side="left", padx=(0, 8))
-        search = ttk.Entry(search_frame, textvariable=query)
+        ttk.Label(search_frame, text=self._tr("Tìm"), style="Picker.TLabel").pack(
+            side="left", padx=(0, 8)
+        )
+        search = ttk.Entry(search_frame, textvariable=query, style="Picker.TEntry")
         search.pack(side="left", fill="x", expand=True)
-        table_frame = ttk.Frame(dialog, padding=(12, 8, 12, 0))
+        table_frame = ttk.Frame(dialog, style="Picker.TFrame", padding=(12, 8, 12, 0))
         table_frame.grid(row=1, column=0, sticky="nsew")
         table_frame.columnconfigure(0, weight=1)
         table_frame.rowconfigure(0, weight=1)
-        table = ttk.Treeview(table_frame, columns=("window", "exe"), show="headings", selectmode="browse")
+        table = ttk.Treeview(
+            table_frame,
+            columns=("window", "exe"),
+            show="headings",
+            selectmode="browse",
+            style="Picker.Treeview",
+        )
         table.heading("window", text=self._tr("Cửa sổ đang mở"))
         table.heading("exe", text="EXE")
         table.column("window", width=250, minwidth=130)
@@ -2815,23 +3845,45 @@ class SkillController:
         scroll = ttk.Scrollbar(table_frame, orient="vertical", command=table.yview)
         scroll.grid(row=0, column=1, sticky="ns")
         table.configure(yscrollcommand=scroll.set)
-        ttk.Label(dialog, textvariable=summary, wraplength=345).grid(
-            row=2, column=0, sticky="ew", padx=12, pady=(6, 0)
-        )
-        actions = ttk.Frame(dialog, padding=(12, 8, 12, 12))
-        actions.grid(row=3, column=0, sticky="ew")
-        actions.columnconfigure(2, weight=1)
+        empty_text = ttk.Label(table_frame, style="Picker.TLabel", anchor="center")
+        notice = ttk.Label(dialog, style="Picker.TLabel", wraplength=400)
+        notice.grid(row=2, column=0, sticky="ew", padx=12, pady=(6, 0))
+        notice.grid_remove()
+        details = ttk.Frame(dialog, style="Picker.TFrame", padding=(12, 6, 12, 0))
+        details.grid(row=3, column=0, sticky="ew")
+        details.grid_remove()
+        for variable in (title_detail, path_detail):
+            ttk.Entry(
+                details,
+                textvariable=variable,
+                state="readonly",
+                style="Picker.TEntry",
+            ).pack(fill="x", pady=(0, 3))
+        row_font = tkfont.Font(root=dialog, font=("Segoe UI", 9))
+        actions = ttk.Frame(dialog, style="Picker.TFrame", padding=(12, 8, 12, 12))
+        actions.grid(row=4, column=0, sticky="ew")
 
         def selection_changed(_event=None):
             selected = table.selection()
             row = rows.get(selected[0]) if selected else None
             accept.state(["!disabled"] if row else ["disabled"])
             if row:
-                same_label = sum(
-                    item.title == row.title and Path(item.path).name == Path(row.path).name
-                    for item in rows.values()
+                basename = Path(row.path).name
+                matching_paths = {
+                    item.path
+                    for item in candidates
+                    if Path(item.path).name.casefold() == basename.casefold()
+                }
+                clipped = any(
+                    row_font.measure(text) + 12 > table.column(column, "width")
+                    for column, text in (("window", row.title), ("exe", basename))
                 )
-                summary.set(row.path if same_label > 1 else "")
+                if clipped or len(matching_paths) > 1:
+                    title_detail.set(row.title)
+                    path_detail.set(row.path)
+                    details.grid()
+                    return
+            details.grid_remove()
 
         def render_rows(*_args):
             previous = rows.get(table.selection()[0]) if table.selection() else None
@@ -2847,13 +3899,24 @@ class SkillController:
                 key = table.insert("", "end", values=(candidate.title, name))
                 rows[key] = candidate
                 if previous and (candidate.handle, candidate.pid, candidate.path) == (
-                    previous.handle, previous.pid, previous.path
+                    previous.handle,
+                    previous.pid,
+                    previous.path,
                 ):
                     table.selection_set(key)
                     table.focus(key)
                     table.see(key)
-            empty = "Không tìm thấy cửa sổ phù hợp." if candidates and terms else "Không có cửa sổ phù hợp."
-            summary.set("" if rows else self._tr(empty))
+            empty = (
+                "Không tìm thấy cửa sổ phù hợp."
+                if candidates and terms
+                else "Không có cửa sổ phù hợp."
+            )
+            notice.grid_remove()
+            if rows:
+                empty_text.place_forget()
+            else:
+                empty_text.configure(text=self._tr(empty))
+                empty_text.place(relx=0.5, rely=0.5, anchor="center")
             selection_changed()
 
         def refresh():
@@ -2884,7 +3947,8 @@ class SkillController:
                     finish(path)
                 else:
                     refresh()
-                    summary.set(self._tr("Cửa sổ đã thay đổi. Hãy chọn lại."))
+                    notice.configure(text=self._tr("Cửa sổ đã thay đổi. Hãy chọn lại."))
+                    notice.grid()
             return "break"
 
         def browse():
@@ -2895,28 +3959,109 @@ class SkillController:
             )
             if path:
                 finish(path)
+            else:
+                dialog.grab_set()
+                browse_button.focus_set()
+
+        def choose_unique(_event):
+            keys = table.get_children()
+            if len(keys) == 1:
+                table.selection_set(keys[0])
+                return choose()
+            return "break"
 
         def double_click(event):
             if table.identify_row(event.y) in table.selection():
                 return choose()
             return None
 
-        ttk.Button(actions, text=self._tr("Làm mới"), command=refresh).grid(row=0, column=0, padx=(0, 6))
-        ttk.Button(actions, text=self._tr("Chọn tệp EXE"), command=browse).grid(row=0, column=1)
-        ttk.Button(actions, text=self._tr("Hủy"), command=dialog.destroy).grid(row=0, column=3, padx=(0, 6))
-        accept = ttk.Button(actions, text=self._tr("Chọn"), command=choose)
-        accept.grid(row=0, column=4)
+        secondary = ttk.Frame(actions, style="Picker.TFrame")
+        primary = ttk.Frame(actions, style="Picker.TFrame")
+        ttk.Button(
+            secondary, text=self._tr("Làm mới"), command=refresh, style="Picker.TButton"
+        ).pack(side="left", fill="y", padx=(0, 6))
+        browse_button = ttk.Button(
+            secondary, text=self._tr("Chọn tệp EXE"), command=browse, style="Picker.TButton"
+        )
+        browse_button.pack(side="left", fill="y")
+        ttk.Button(
+            primary, text=self._tr("Hủy"), command=dialog.destroy, style="Picker.TButton"
+        ).pack(side="left", fill="y", padx=(0, 6))
+        accept = ttk.Button(
+            primary, text=self._tr("Chọn"), command=choose, style="Picker.Primary.TButton"
+        )
+        accept.pack(side="left", fill="y")
+
+        def invoke_button(event):
+            event.widget.invoke()
+            return "break"
+
+        for group in (secondary, primary):
+            for button in group.winfo_children():
+                for key in ("<Return>", "<KP_Enter>"):
+                    button.bind(key, invoke_button)
+
+        stacked = None
+
+        def layout_actions(width):
+            nonlocal stacked
+            next_stacked = width < secondary.winfo_reqwidth() + primary.winfo_reqwidth() + 32
+            if next_stacked == stacked:
+                return
+            stacked = next_stacked
+            if stacked:
+                secondary.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
+                primary.grid(row=1, column=0, columnspan=2, sticky="e")
+            else:
+                secondary.grid(row=0, column=0, columnspan=1, sticky="nw", pady=0)
+                primary.grid(row=0, column=1, columnspan=1, sticky="ne")
+
+        actions.columnconfigure(1, weight=1)
+        actions.bind("<Configure>", lambda event: layout_actions(event.width))
         query.trace_add("write", render_rows)
         search.bind("<Down>", select_first)
+        search.bind("<Return>", choose_unique)
+        search.bind("<KP_Enter>", choose_unique)
         table.bind("<<TreeviewSelect>>", selection_changed)
         table.bind("<Return>", choose)
+        table.bind("<KP_Enter>", choose)
+        table.bind("<Configure>", selection_changed)
+        table.bind(
+            "<ButtonRelease-1>", lambda _event: dialog.after_idle(selection_changed), add="+"
+        )
         table.bind("<Double-Button-1>", double_click)
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
         refresh()
+        saved_path = getattr(self, "game_path", "")
+        for key, candidate in rows.items():
+            if candidate.path == saved_path:
+                table.selection_set(key)
+                table.focus(key)
+                table.see(key)
+                selection_changed()
+                break
+        dialog.update_idletasks()
+        parent = self.root
+        left, top, right, bottom = _dialog_work_area(parent)
+        # Keep the title bar and borders inside the monitor's usable bounds.
+        edge = max(8, parent.winfo_rootx() - parent.winfo_x())
+        title = max(32, parent.winfo_rooty() - parent.winfo_y())
+        usable = (left, top, max(left + 1, right - 2 * edge), max(top + 1, bottom - title - edge))
+        min_width = max(460, max(secondary.winfo_reqwidth(), primary.winfo_reqwidth()) + 24)
+        width, height, x, y = _fit_dialog_geometry(
+            (parent.winfo_x(), parent.winfo_y(), parent.winfo_width(), parent.winfo_height()),
+            usable,
+            (max(520, min_width), 360),
+        )
+        layout_actions(width - 24)
+        dialog.minsize(min(min_width, width), min(310, height))
+        dialog.geometry(f"{width}x{height}+{x}+{y}")
         dialog.wait_visibility()
         dialog.grab_set()
         search.focus_set()
         self.root.wait_window(dialog)
+        if opener is not None and opener.winfo_exists():
+            opener.focus_set()
         return result
 
     def _is_target_foreground(self, foreground_path):
@@ -2926,7 +4071,16 @@ class SkillController:
         if self.stopping or self.closing or self.choosing_game:
             return
         if not self.game_path:
-            self._showerror("Chưa chọn game", "Hãy chọn cửa sổ hoặc tệp EXE của game.", parent=self.root)
+            self._showerror(
+                "Chưa chọn game", "Hãy chọn cửa sổ hoặc tệp EXE của game.", parent=self.root
+            )
+            return
+        if not Path(self.game_path).is_file():
+            self._showerror(
+                "Không tìm thấy game",
+                "Tệp game không còn ở vị trí đã chọn. Hãy chọn lại game.",
+                parent=self.root,
+            )
             return
         if (self.held_skill_keys or self.pending_release_keys) and not self._release_held_skills():
             return
@@ -2938,38 +4092,34 @@ class SkillController:
         try:
             interval_ms = int(self.interval.get())
         except ValueError:
-            self._showerror("Giá trị chưa hợp lệ", "Khoảng cách phải là số nguyên từ 100 đến 10000 ms.", parent=self.root)
-            return
+            interval_ms = 0
         if not 100 <= interval_ms <= 10000:
-            self._showerror("Giá trị chưa hợp lệ", "Khoảng cách phải nằm trong khoảng 100 đến 10000 ms.", parent=self.root)
+            self._show_field_error(
+                self.interval_entry,
+                "Giá trị chưa hợp lệ",
+                "Khoảng cách phải là số nguyên từ 100 đến 10000 ms.",
+            )
             return
         try:
             key_gap_ms = int(self.key_gap.get())
         except ValueError:
-            self._showerror("Giá trị chưa hợp lệ", "Khoảng cách giữa các phím phải là số nguyên từ 20 đến 1000 ms.", parent=self.root)
-            return
+            key_gap_ms = 0
         if not 20 <= key_gap_ms <= 1000:
-            self._showerror("Giá trị chưa hợp lệ", "Khoảng cách giữa các phím phải nằm trong khoảng 20 đến 1000 ms.", parent=self.root)
+            self._show_field_error(
+                self.key_gap_entry,
+                "Giá trị chưa hợp lệ",
+                "Khoảng cách giữa các phím phải là số nguyên từ 20 đến 1000 ms.",
+            )
             return
 
         enabled_slots = [index for index in range(len(self.enabled)) if self.enabled[index].get()]
-        if not enabled_slots:
-            self._showerror("Chưa chọn kỹ năng", "Hãy bật ít nhất một ô kỹ năng.", parent=self.root)
-            return
-        skills = [self.skill_keys[index].get() for index in enabled_slots]
-        if len(set(skills)) != len(skills):
-            self._showerror("Phím bị trùng", "Mỗi ô kỹ năng cần dùng một phím khác nhau.", parent=self.root)
+        if not self._validate_skill_selection(enabled_slots):
             return
 
         cooldown_values = [0.0 for _ in self.enabled]
         for index in enabled_slots:
-            try:
-                cooldown = float(self.cooldowns[index].get().replace(",", "."))
-            except ValueError:
-                self._showerror("Hồi chiêu chưa hợp lệ", "Nhập thời gian hồi chiêu từ 0 đến 3600 giây.", parent=self.root)
-                return
-            if not math.isfinite(cooldown) or not 0 <= cooldown <= 3600:
-                self._showerror("Hồi chiêu chưa hợp lệ", "Nhập thời gian hồi chiêu từ 0 đến 3600 giây.", parent=self.root)
+            cooldown = self._read_cooldown(index)
+            if cooldown is None:
                 return
             cooldown_values[index] = cooldown
 
@@ -2983,9 +4133,9 @@ class SkillController:
         self.dispatch_batch_total = 0
         self.dispatch_batch_sent = 0
         self.toggle_button.configure(
-            text=f"TẠM DỪNG · {self._format_hotkey(self.hotkey_specs[HOTKEY_TOGGLE])}",
-            bg="#77b79a",
-            activebackground="#8bcaac",
+            text=self._tr("DỪNG"),
+            bg=Rhea.SUCCESS,
+            activebackground=Rhea.SUCCESS_BRIGHT,
         )
         self._set_runtime_state("waiting")
         self._set_status("Đang chờ cửa sổ game đã chọn")
@@ -3014,9 +4164,9 @@ class SkillController:
             self.dispatch_batch_total = 0
             self.dispatch_batch_sent = 0
             self.toggle_button.configure(
-                text=f"BẬT / TẠM DỪNG · {self._format_hotkey(self.hotkey_specs[HOTKEY_TOGGLE])}",
-                bg="#d9a441",
-                activebackground="#edbd59",
+                text=self._tr("BẮT ĐẦU"),
+                bg=Rhea.PRIMARY,
+                activebackground=Rhea.PRIMARY_HOVER,
             )
             self._release_held_skills(retry_while_stopped=True)
         finally:
@@ -3089,7 +4239,9 @@ class SkillController:
 
         foreground_path = foreground_process_path()
         if self._is_target_foreground(foreground_path):
-            enabled_slots = [index for index in range(len(self.enabled)) if self.enabled[index].get()]
+            enabled_slots = [
+                index for index in range(len(self.enabled)) if self.enabled[index].get()
+            ]
             if not enabled_slots:
                 self.stop()
                 return
@@ -3122,11 +4274,15 @@ class SkillController:
                 delay_ms = max(1, math.ceil(max(0, remaining) * 1000))
             else:
                 delay_ms = self.interval_ms
-            if active_slots and not self.pending_skill_slots and not any(
-                self.skill_next_press_at[slot] <= now for slot in active_slots
+            if (
+                active_slots
+                and not self.pending_skill_slots
+                and not any(self.skill_next_press_at[slot] <= now for slot in active_slots)
             ):
                 remaining = min(self.skill_next_press_at[slot] - now for slot in active_slots)
-                self._set_status("Đang chạy · Tất cả kỹ năng đang hồi ({remaining:.1f}s)", remaining=remaining)
+                self._set_status(
+                    "Đang chạy · Tất cả kỹ năng đang hồi ({remaining:.1f}s)", remaining=remaining
+                )
             if self.held_skill_keys:
                 delay_ms = min(delay_ms, 100)
         else:
@@ -3135,7 +4291,9 @@ class SkillController:
                 self._release_held_skills(show_errors=False)
             if foreground_path:
                 foreground_name = Path(foreground_path).name
-                self._set_status("Đang chờ game · Cửa sổ hiện tại: {window}", window=foreground_name)
+                self._set_status(
+                    "Đang chờ game · Cửa sổ hiện tại: {window}", window=foreground_name
+                )
             else:
                 self._set_status("Đang chờ game · Không đọc được cửa sổ hiện tại")
             delay_ms = min(self.interval_ms, 250)
@@ -3217,8 +4375,11 @@ class SkillController:
             # A synchronous dispatch inside _tick will be scheduled by _tick.
             return
         remaining = min(
-            (self.skill_next_press_at[slot] - now for slot, enabled in enumerate(self.enabled)
-             if enabled.get() and slot not in self.held_skill_keys),
+            (
+                self.skill_next_press_at[slot] - now
+                for slot, enabled in enumerate(self.enabled)
+                if enabled.get() and slot not in self.held_skill_keys
+            ),
             default=self.interval_ms / 1000,
         )
         delay_ms = max(1, math.ceil(max(0, remaining) * 1000))
@@ -3238,10 +4399,15 @@ class SkillController:
             self.closing = False
 
     def _close(self):
+        # Finish releasing held inputs before a modal can run or a draft can be replaced.
+        self.stop()
+        if self.pending_release_keys:
+            return
+        profile_override = None
         if self._profile_has_unsaved_changes():
             save_changes = self._askyesnocancel(
-                "Profile chưa lưu",
-                f"Lưu thay đổi của profile '{self.active_profile_name}' trước khi thoát?\n\n"
+                "Hồ sơ chưa lưu",
+                f"Lưu thay đổi của hồ sơ '{self.active_profile_name}' trước khi thoát?\n\n"
                 "Chọn Không để bỏ thay đổi hoặc Hủy để tiếp tục sử dụng ứng dụng.",
                 parent=self.root,
             )
@@ -3253,12 +4419,19 @@ class SkillController:
             else:
                 saved_profile = self.profiles.get(self.active_profile_name)
                 if saved_profile is not None:
-                    self._apply_profile_data(self.active_profile_name, saved_profile)
+                    if self.update_intent:
+                        # Save the discarded profile snapshot on disk, not into the live form.
+                        # A later error must not erase the draft in a window that stays open.
+                        profile_override = saved_profile
+                    else:
+                        self._apply_profile_data(self.active_profile_name, saved_profile)
 
-        self.stop()
-        if self.pending_release_keys:
-            return
-        while not self._save_settings():
+        def save_settings():
+            if profile_override is not None:
+                return self._save_settings(profile_override=profile_override)
+            return self._save_settings()
+
+        while not save_settings():
             reason = self._settings_save_failure
             retryable = reason not in {"stale", "unreadable"}
             message = self._tr("Nếu thoát ngay, các thay đổi cài đặt chưa lưu sẽ bị mất.")
@@ -3285,14 +4458,56 @@ class SkillController:
                 break
             if not retryable or action != "retry":
                 return
+        if self.update_intent:
+            try:
+                portable_update.prepare_install(
+                    Path(sys.executable), self.update_package, self.update_offer,
+                    language=self.language,
+                )
+            except (OSError, ValueError):
+                self._showerror(
+                    "Không cài được bản mới",
+                    "Bản hiện tại vẫn được giữ nguyên.",
+                    parent=self.root,
+                )
+                return
+        if self.update_package:
+            try:
+                portable_update.clean_download(self.update_package)
+            except OSError:
+                pass
         self.hotkey_stop_event.set()
         self.hotkey_thread.join(timeout=1)
         self.root.destroy()
 
 
 def main():
+    flag, *args = sys.argv[1:] or ("",)
+    if flag == "--apply-portable-update":
+        portable_update.apply_install(args, APP_VERSION)
+        return
     root = tk.Tk()
-    SkillController(root)
+    controller = SkillController(root)
+    if flag == "--portable-update-ready" and getattr(sys, "frozen", False):
+
+        def ready():
+            try:
+                stage = portable_update.acknowledge_startup(args, APP_VERSION)
+            except OSError:
+                return
+            if not stage:
+                return
+            controller._set_update_state("installed", APP_VERSION)
+            controller.workspace.select(controller.about_page)
+            controller._sync_workspace()
+
+            def cleanup(tries=5):
+                if tries and not portable_update.finish_cleanup(stage):
+                    root.after(1000, cleanup, tries - 1)
+
+            root.after(1000, cleanup)
+
+        root.after_idle(ready)
     root.mainloop()
 
 

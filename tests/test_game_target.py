@@ -1,5 +1,7 @@
 import unittest
+
 import auto_skill as app
+
 
 class TargetBoundaryTests(unittest.TestCase):
     def test_requires_explicit_absolute_executable(self):

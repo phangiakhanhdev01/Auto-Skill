@@ -2,6 +2,11 @@
 
 Notable changes are recorded here for each release. Versions follow `major.minor.patch`.
 
+## [1.1.5]
+
+- Refresh the compact interface, including responsive skill rows and clearer controls.
+- Add verified portable updates for stable releases, preserving the existing Windows profile directory.
+
 ## [1.1.4] - 2026-10-16
 
 ### Reliability
