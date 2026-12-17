@@ -1504,7 +1504,8 @@ class ControllerTestCase(unittest.TestCase):
         self.controller._poll_hotkeys()
         self.assertEqual(self.controller.hotkey_specs, requested)
         self.assertEqual(self.controller.registered_hotkeys, [app.HOTKEY_TOGGLE, app.HOTKEY_STOP])
-        self.controller._showinfo.assert_called_once()
+        self.assertIn("đã được áp dụng và lưu", self.controller.status.get())
+        self.controller._showinfo.assert_not_called()
 
         self.controller.hotkey_events.put(
             ("apply_failed", (app.HOTKEY_TOGGLE, 1409), requested, original, None, [])
@@ -1512,7 +1513,8 @@ class ControllerTestCase(unittest.TestCase):
         self.controller._poll_hotkeys()
         self.assertEqual(self.controller.hotkey_specs, original)
         self.assertEqual(self.controller._current_hotkey_specs(), original)
-        self.controller._showerror.assert_called_once()
+        self.assertIn("Không đăng ký được Ctrl+Shift+F11", self.controller.status.get())
+        self.controller._showerror.assert_not_called()
 
     def test_applied_hotkeys_are_not_reported_as_saved_on_write_failure(self):
         controller = self.controller
@@ -1536,12 +1538,10 @@ class ControllerTestCase(unittest.TestCase):
         self.assertEqual(controller.settings_path.read_bytes(), previous_contents)
         self.assertIn("disk full", controller.status.get())
         info.assert_not_called()
-        error.assert_called_once()
-        title, message = error.call_args.args
-        self.assertEqual(controller._tr(title), "Could not save hotkeys")
-        self.assertEqual(
-            controller._tr(message),
+        error.assert_not_called()
+        self.assertIn(
             "The new hotkeys are active but weren't saved for the next launch.",
+            controller.status.get(),
         )
 
     def test_applied_hotkeys_report_success_after_saving(self):
@@ -1562,10 +1562,8 @@ class ControllerTestCase(unittest.TestCase):
         self.assertEqual((saved["toggle_modifier"], saved["toggle_key"]), specs[app.HOTKEY_TOGGLE])
         self.assertEqual((saved["stop_modifier"], saved["stop_key"]), specs[app.HOTKEY_STOP])
         error.assert_not_called()
-        info.assert_called_once()
-        self.assertEqual(
-            controller._tr(info.call_args.args[1]), "The new hotkeys are active and saved."
-        )
+        info.assert_not_called()
+        self.assertEqual(controller.status.get(), "The new hotkeys are active and saved.")
 
     def test_hotkey_poll_reports_initial_registration_result(self):
         self.controller.hotkey_events.put(("registered", [app.HOTKEY_TOGGLE, app.HOTKEY_STOP]))
@@ -1827,6 +1825,7 @@ class SchedulerTests(unittest.TestCase):
         controller.choosing_game = False
         controller.stopping = False
         controller.closing = False
+        controller._modal_depth = 0
         controller.update_intent = False
         controller.update_package = None
         controller.runtime_state = "stopped"

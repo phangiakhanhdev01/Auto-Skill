@@ -32,6 +32,7 @@ MOD_SHIFT = 0x0004
 HOTKEY_TOGGLE = 1
 HOTKEY_STOP = 2
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+GA_ROOT = 2
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_EXTENDEDKEY = 0x0001
 EXTENDED_VIRTUAL_KEYS = frozenset(
@@ -69,6 +70,8 @@ MOUSEEVENTF_XUP = 0x0100
 XBUTTON1 = 0x0001
 XBUTTON2 = 0x0002
 KEY_PRESS_HOLD_SECONDS = 0.035
+MOUSE_TARGET_RETRY_MS = 250
+MOUSE_TARGET_STATUS = "Đã tạm bỏ qua nút chuột · Hãy đưa con trỏ vào cửa sổ game"
 AUTO_SAFETY_FACTOR = 1.2
 AUTO_INTERVAL_ROUNDING_MS = 50
 DEFAULT_SKILL_COUNT = 5
@@ -162,6 +165,7 @@ DIALOG_BUTTON_LABELS = {
 RELEASES_URL = "https://github.com/phangiakhanhdev01/Auto-Skill/releases"
 
 ENGLISH_TEXT = {
+    MOUSE_TARGET_STATUS: "Mouse action skipped · Move the pointer over the game window",
     "Kênh thử nghiệm": "Preview channel",
     "Kiểm tra cập nhật": "Check for updates",
     "Đang kiểm tra": "Checking for updates",
@@ -340,6 +344,7 @@ ENGLISH_TEXT = {
     "Phím tắt mới đã được áp dụng và lưu.": "The new hotkeys are active and saved.",
     "Không lưu được phím tắt": "Could not save hotkeys",
     "Phím tắt mới đang hoạt động nhưng chưa được lưu cho lần mở sau.": "The new hotkeys are active but weren't saved for the next launch.",
+    "Phím tắt mới đang hoạt động nhưng chưa được lưu cho lần mở sau.\n{detail}": "The new hotkeys are active but weren't saved for the next launch.\n{detail}",
     "Không áp dụng được phím tắt": "Could not apply hotkeys",
     "Chưa chọn kỹ năng": "No skills selected",
     "Hãy bật ít nhất một ô kỹ năng.": "Enable at least one skill slot.",
@@ -649,6 +654,12 @@ user32.PeekMessageW.argtypes = [
 ]
 user32.PeekMessageW.restype = wintypes.BOOL
 user32.GetForegroundWindow.restype = wintypes.HWND
+user32.GetCursorPos.argtypes = [ctypes.POINTER(POINT)]
+user32.GetCursorPos.restype = wintypes.BOOL
+user32.WindowFromPoint.argtypes = [POINT]
+user32.WindowFromPoint.restype = wintypes.HWND
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetAncestor.restype = wintypes.HWND
 user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
 user32.MonitorFromWindow.restype = wintypes.HANDLE
 user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MONITORINFO)]
@@ -742,6 +753,23 @@ def foreground_process_path():
     if user32.GetForegroundWindow() != window:
         return ""
     return path
+
+
+def cursor_is_over_target_foreground(target_path):
+    window = user32.GetForegroundWindow()
+    pid = window_process_id(window)
+    if not target_path or not pid or process_executable(pid) != target_path:
+        return False
+    point = POINT()
+    if not user32.GetCursorPos(ctypes.byref(point)):
+        return False
+    hovered = user32.WindowFromPoint(point)
+    # Same process is not enough: another window of that process can sit under the pointer.
+    return bool(
+        hovered
+        and user32.GetAncestor(hovered, GA_ROOT) == window
+        and user32.GetForegroundWindow() == window
+    )
 
 
 class GameWindow(NamedTuple):
@@ -1067,6 +1095,7 @@ class SkillController:
         self.stopping = False
         self.runtime_state = "stopped"
         self.closing = False
+        self._modal_depth = 0
         self.running = False
         self.skill_next_press_at = [0.0 for _ in saved_skills]
         self.cooldown_values = [0.0 for _ in saved_skills]
@@ -1261,7 +1290,15 @@ class SkillController:
             input_show=kwargs.get("show"),
         )
 
-    def _run_dialog(
+    def _run_dialog(self, *args, **kwargs):
+        # Tk continues processing global hotkey events inside a dialog's wait_window.
+        self._modal_depth += 1
+        try:
+            return self._show_modal_dialog(*args, **kwargs)
+        finally:
+            self._modal_depth -= 1
+
+    def _show_modal_dialog(
         self,
         title,
         message,
@@ -3717,16 +3754,19 @@ class SkillController:
             elif event_type == "applied":
                 self.hotkey_specs, self.registered_hotkeys = event[1], event[2]
                 self._update_hotkey_labels()
+                previous_status = self._status_source
+                # Modal feedback here would block the poll that handles Emergency Stop.
                 if self._save_settings():
-                    self._set_status("Đã áp dụng phím tắt mới")
-                    self._showinfo(
-                        "Đã cập nhật", "Phím tắt mới đã được áp dụng và lưu.", parent=self.root
+                    self._set_status("Phím tắt mới đã được áp dụng và lưu.")
+                elif self._status_source != previous_status:
+                    text, values = self._status_source
+                    self._set_status(
+                        "Phím tắt mới đang hoạt động nhưng chưa được lưu cho lần mở sau.\n{detail}",
+                        detail=self._tr(text, **values),
                     )
                 else:
-                    self._showerror(
-                        "Không lưu được phím tắt",
-                        "Phím tắt mới đang hoạt động nhưng chưa được lưu cho lần mở sau.",
-                        parent=self.root,
+                    self._set_status(
+                        "Phím tắt mới đang hoạt động nhưng chưa được lưu cho lần mở sau."
                     )
 
             elif event_type == "apply_failed":
@@ -3736,12 +3776,12 @@ class SkillController:
                 self._set_hotkey_vars(previous_specs)
                 self._update_hotkey_labels()
                 self._save_settings()
-                self._set_status(self._registration_error_text(*failure, requested_specs))
-                self._showerror("Không áp dụng được phím tắt", self.status.get(), parent=self.root)
                 if restore_failure:
                     self._set_status(
                         self._registration_error_text(*restore_failure, previous_specs)
                     )
+                else:
+                    self._set_status(self._registration_error_text(*failure, requested_specs))
 
         self.root.after(40, self._poll_hotkeys)
 
@@ -4211,7 +4251,7 @@ class SkillController:
         return bool(self.game_path and normalize_game_path(foreground_path) == self.game_path)
 
     def start(self):
-        if self.stopping or self.closing or self.choosing_game:
+        if self.stopping or self.closing or self.choosing_game or self._modal_depth:
             return
         if not self.game_path:
             self._showerror(
@@ -4408,6 +4448,9 @@ class SkillController:
                 self._dispatch_next_skill()
                 if not self.running:
                     return
+                if self.pending_release_keys:
+                    self.after_id = self.root.after(250, self._tick)
+                    return
 
             now = time.monotonic()
             active_slots = [slot for slot in enabled_slots if slot not in self.held_skill_keys]
@@ -4420,6 +4463,7 @@ class SkillController:
             if (
                 active_slots
                 and not self.pending_skill_slots
+                and self._status_source[0] != MOUSE_TARGET_STATUS
                 and not any(self.skill_next_press_at[slot] <= now for slot in active_slots)
             ):
                 remaining = min(self.skill_next_press_at[slot] - now for slot in active_slots)
@@ -4429,10 +4473,15 @@ class SkillController:
             if self.held_skill_keys:
                 delay_ms = min(delay_ms, 100)
         else:
+            if self.dispatch_after_id is not None:
+                self.root.after_cancel(self.dispatch_after_id)
+                self.dispatch_after_id = None
+            self._reset_dispatch_batch()
             self._set_runtime_state("waiting")
-            if self.held_skill_keys:
-                self._release_held_skills(show_errors=False)
-            if foreground_path:
+            released = not self.held_skill_keys or self._release_held_skills(show_errors=False)
+            if not released:
+                self._set_status("Đang thử nhả phím/nút chưa xác nhận")
+            elif foreground_path:
                 foreground_name = Path(foreground_path).name
                 self._set_status(
                     "Đang chờ game · Cửa sổ hiện tại: {window}", window=foreground_name
@@ -4448,18 +4497,23 @@ class SkillController:
         if not self.running:
             return
 
-        if not self._is_target_foreground(foreground_process_path()):
-            self._set_runtime_state("waiting")
-            self._release_held_skills()
-            self.pending_skill_slots.clear()
-            self.dispatch_batch_slots.clear()
-            self.dispatch_batch_total = 0
-            self.dispatch_batch_sent = 0
-            self._set_status("Đang chờ game · Hãy đưa game đã chọn lên trước")
+        if self.pending_release_keys:
+            self._reset_dispatch_batch()
             return
 
-        self._set_runtime_state("running")
         while self.pending_skill_slots:
+            if not self._is_target_foreground(foreground_process_path()):
+                self._set_runtime_state("waiting")
+                self._reset_dispatch_batch()
+                if self._release_held_skills(show_errors=False):
+                    self._set_status("Đang chờ game · Hãy đưa game đã chọn lên trước")
+                else:
+                    self._set_status("Đang thử nhả phím/nút chưa xác nhận")
+                    if self.after_id is not None:
+                        self.root.after_cancel(self.after_id)
+                        self.after_id = self.root.after(250, self._tick)
+                return
+            self._set_runtime_state("running")
             slot = self.pending_skill_slots.pop(0)
             if not self.enabled[slot].get():
                 self.dispatch_batch_slots.discard(slot)
@@ -4467,6 +4521,13 @@ class SkillController:
                 continue
             key = self._canonical_text(self.skill_keys[slot].get())
             hold = self._canonical_text(self.skill_modes[slot].get()) == "Giữ"
+            is_mouse = key in KEY_GROUPS["Chuột"]
+            if is_mouse and not cursor_is_over_target_foreground(self.game_path):
+                self.dispatch_batch_slots.discard(slot)
+                self.dispatch_batch_total -= 1
+                self.skill_next_press_at[slot] = time.monotonic() + MOUSE_TARGET_RETRY_MS / 1000
+                self._set_status(MOUSE_TARGET_STATUS)
+                continue
             try:
                 press_key(key)
                 self.held_skill_keys[slot] = key
@@ -4511,9 +4572,7 @@ class SkillController:
         self._finish_dispatch_batch(time.monotonic())
 
     def _finish_dispatch_batch(self, now):
-        self.dispatch_batch_slots.clear()
-        self.dispatch_batch_total = 0
-        self.dispatch_batch_sent = 0
+        self._reset_dispatch_batch()
         if self.after_id is None:
             # A synchronous dispatch inside _tick will be scheduled by _tick.
             return
@@ -4530,6 +4589,12 @@ class SkillController:
             delay_ms = min(delay_ms, 100)
         self.root.after_cancel(self.after_id)
         self.after_id = self.root.after(delay_ms, self._tick)
+
+    def _reset_dispatch_batch(self):
+        self.pending_skill_slots.clear()
+        self.dispatch_batch_slots.clear()
+        self.dispatch_batch_total = 0
+        self.dispatch_batch_sent = 0
 
     def close(self):
         if self.stopping or self.closing:
