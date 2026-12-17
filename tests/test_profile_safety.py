@@ -118,17 +118,24 @@ class ProfileSafetyTests(unittest.TestCase):
 
         self.assert_profile(controller, "Boss", "2", 700)
 
-    def test_named_legacy_arrays_override_empty_modern_skills(self):
+    def test_named_legacy_arrays_override_unusable_modern_skills(self):
         self.write_profiles(active="Boss")
-        settings = {"active_profile": "Boss", "skills": [], "skill_keys": ["4"]}
-        self.settings_path.write_text(json.dumps(settings), encoding="utf-8")
-        controller = self.open_controller()
-        self.assert_profile(controller, "Boss", "4", 2345)
-        self.assertEqual(len(controller.skill_keys), app.DEFAULT_SKILL_COUNT)
+        for rows in ([], [{"key": "5"}, {}]):
+            with self.subTest(rows=rows):
+                settings = {"active_profile": "Boss", "skills": rows, "skill_keys": ["4"]}
+                self.settings_path.write_text(json.dumps(settings), encoding="utf-8")
+                controller = self.open_controller(another=True)
+                self.assert_profile(controller, "Boss", "4", 2345)
+                self.assertEqual(len(controller.skill_keys), app.DEFAULT_SKILL_COUNT)
 
     def test_unusable_skill_drafts_do_not_displace_a_named_preset(self):
         self.write_profiles(active="Boss")
-        for rows in ({"skills": []}, {"cooldowns": []}, {"skills": [{}]}):
+        for rows in (
+            {"skills": []},
+            {"cooldowns": []},
+            {"skills": [{}]},
+            {"skills": [{"key": "4"}, {}]},
+        ):
             with self.subTest(rows=rows):
                 settings = {"active_profile": "Boss", **rows}
                 self.settings_path.write_text(json.dumps(settings), encoding="utf-8")

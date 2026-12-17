@@ -1575,16 +1575,10 @@ class SkillController:
             return isinstance(value, str) and value in KEY_BINDINGS
 
         skills = draft.get("skills")
-        modern_skills = (
-            [
-                skill
-                for skill in skills[:slot_limit]
-                if isinstance(skill, dict) and known_key(skill.get("key"))
-            ]
-            if isinstance(skills, list)
-            else []
-        )
-        if modern_skills:
+        modern_skills = skills[:slot_limit] if isinstance(skills, list) else []
+        if modern_skills and all(
+            isinstance(skill, dict) and known_key(skill.get("key")) for skill in modern_skills
+        ):
             merged["skills"] = modern_skills
         else:
             legacy = {
