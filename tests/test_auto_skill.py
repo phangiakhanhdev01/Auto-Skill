@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from tk_helpers import destroy_tk_root
+
 import auto_skill as app
 
 
@@ -309,7 +311,7 @@ class ControllerTestCase(unittest.TestCase):
             self.root = tk.Tk()
         except tk.TclError as error:
             self.skipTest(f"Tk is unavailable: {error}")
-        self.addCleanup(self._destroy_root)
+        self.addCleanup(destroy_tk_root, self.root)
         self.controller = app.SkillController(self.root)
         game = Path(self.app_data.name) / "Fixture.exe"
         game.touch()
@@ -339,19 +341,6 @@ class ControllerTestCase(unittest.TestCase):
             launch.assert_called_once_with(
                 "https://github.com/phangiakhanhdev01/Auto-Skill/releases"
             )
-
-    def test_default_width_keeps_skill_fields_on_one_line(self):
-        c = self.controller
-        self.assertEqual(self.root.winfo_width(), 480)
-        for _language in ("vi", "en"):
-            self.assertFalse(c.skill_compact_layout)
-            controls = [control for control, _state in c.skill_row_controls[:6]]
-            self.assertEqual({int(control.grid_info()["row"]) for control in controls}, {0})
-            self.assertLessEqual(
-                controls[-1].winfo_x() + controls[-1].winfo_width(), c.skill_canvas.winfo_width()
-            )
-            c.toggle_language()
-            self.root.update()
 
     def test_workspace_has_no_visible_client_border(self):
         style = app.ttk.Style(self.root)
@@ -916,17 +905,6 @@ class ControllerTestCase(unittest.TestCase):
         self.assertEqual(
             json.loads(controller.profiles_path.read_bytes())["profiles"][name], original
         )
-
-    def _destroy_root(self):
-        try:
-            callbacks = self.root.tk.call("after", "info")
-            if isinstance(callbacks, str):
-                callbacks = (callbacks,) if callbacks else ()
-            for callback_id in callbacks:
-                self.root.after_cancel(callback_id)
-            self.root.destroy()
-        except tk.TclError:
-            pass
 
     def _dialog_descendants(self, parent):
         for child in parent.winfo_children():
@@ -2205,6 +2183,50 @@ class HotkeyWorkerTests(unittest.TestCase):
 
 
 class CompactLayoutTests(unittest.TestCase):
+    def test_skill_rows_reflow_and_bottom_actions_fit_at_large_text_scale(self):
+        with (
+            tempfile.TemporaryDirectory() as app_data,
+            patch.dict(os.environ, {"APPDATA": app_data}),
+            patch.object(app.SkillController, "_hotkey_worker", lambda *_args: None),
+            patch.object(app.SkillController, "_poll_hotkeys", lambda *_args: None),
+        ):
+            try:
+                root = tk.Tk()
+            except tk.TclError as error:
+                self.skipTest(f"Tk is unavailable: {error}")
+            self.addCleanup(destroy_tk_root, root)
+            self.addCleanup(root.tk.call, "tk", "scaling", root.tk.call("tk", "scaling"))
+            root.tk.call("tk", "scaling", 192 / 72)
+            controller = app.SkillController(root)
+            root.geometry("440x660-5000+0")
+            controller._set_status("Waiting for selected game. " * 8)
+            for language in ("vi", "en"):
+                with self.subTest(language=language):
+                    controller.language = language
+                    controller._apply_language()
+                    root.update()
+                    self.assertTrue(controller.skill_compact_layout)
+                    self.assertFalse(controller.skill_header_frame.winfo_viewable())
+                    group, key = controller.skill_group_combos[0], controller.skill_key_combos[0]
+                    self.assertLess(group.winfo_rooty(), key.winfo_rooty())
+                    self.assertEqual(group.xview(), (0.0, 1.0))
+                    self.assertEqual(key.xview(), (0.0, 1.0))
+                    for button in (
+                        controller.toggle_button,
+                        controller.stop_button,
+                        controller.language_button,
+                    ):
+                        self.assertTrue(button.winfo_viewable())
+                        self.assertGreaterEqual(button.winfo_width(), button.winfo_reqwidth())
+                        self.assertLessEqual(
+                            button.winfo_rootx() + button.winfo_width(),
+                            root.winfo_rootx() + root.winfo_width(),
+                        )
+                        self.assertLessEqual(
+                            button.winfo_rooty() + button.winfo_height(),
+                            root.winfo_rooty() + root.winfo_height(),
+                        )
+
     def test_primary_controls_remain_reachable_at_large_text_scale(self):
         with (
             tempfile.TemporaryDirectory() as app_data,
@@ -2216,7 +2238,7 @@ class CompactLayoutTests(unittest.TestCase):
                 root = tk.Tk()
             except tk.TclError as error:
                 self.skipTest(f"Tk is unavailable: {error}")
-            self.addCleanup(root.destroy)
+            self.addCleanup(destroy_tk_root, root)
             original_scaling = root.tk.call("tk", "scaling")
             self.addCleanup(root.tk.call, "tk", "scaling", original_scaling)
             root.tk.call("tk", "scaling", 192 / 72)

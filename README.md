@@ -1,6 +1,6 @@
 # Auto Skill
 
-Tiện ích Windows gửi độc lập các phím kỹ năng đã chọn khi cửa sổ game đã chọn đang ở phía trước.
+Tiện ích Windows gửi các phím kỹ năng đã chọn khi một cửa sổ của tệp EXE đã chọn đang ở phía trước.
 
 ## Phiên bản và release notes
 
@@ -27,7 +27,7 @@ File chạy độc lập được tạo tại `dist\AutoSkill.exe`; có thể ch
 
 ## Sử dụng
 
-Nhấn **EN** hoặc **VI** ở góc trên để chuyển ngôn ngữ. Lựa chọn được lưu và dùng lại ở lần chạy sau.
+Nhấn **EN** hoặc **VI** ở bên phải hàng nút dưới cùng, cạnh số phiên bản, để chuyển ngôn ngữ. Lựa chọn được lưu và dùng lại ở lần chạy sau.
 
 1. Chọn cấu hình trên thanh **Cấu hình** để nạp. **Thêm** tạo profile mặc định; **Sửa** đổi tên profile đang mở; **Xóa** xóa profile; **Lưu** ghi đè profile; **Lưu thành…** tạo bản sao. Profile được lưu riêng trong `%APPDATA%\DiabloSkillController\profiles.json`.
 1. Dùng **+ Ô** và **− Ô** để thay đổi số lượng kỹ năng. Danh sách cuộn khi có nhiều ô.
@@ -40,4 +40,4 @@ Nhấn **EN** hoặc **VI** ở góc trên để chuyển ngôn ngữ. Lựa ch�
 1. Nhấn **Bật / tạm dừng**. Mỗi kỹ năng có lịch riêng; các phím đến hạn được gửi lần lượt với khoảng nghỉ đã đặt.
 1. Nhấn **Dừng ngay** để dừng. Thiết lập được lưu trong thư mục cấu hình người dùng và dùng lại ở lần chạy sau.
 
-Bộ đếm hồi chiêu bắt đầu khi ứng dụng gửi phím; đây là thời gian do bạn nhập, không phải nhận diện trực tiếp trạng thái trong game. Nếu hồi chiêu thực tế thay đổi do trang bị, giảm hồi chiêu hoặc hiệu ứng khác, hãy điều chỉnh giá trị tương ứng. Mở game, bấm **Chọn game**, chọn cửa sổ game rồi bấm **Chọn**. Bấm **Làm mới** nếu game vừa mở. Nếu game chưa mở hoặc không hiện trong danh sách, dùng **Chọn tệp EXE** và chọn tệp chạy game, không phải trình khởi chạy. Auto Skill chỉ gửi phím khi cửa sổ thuộc đúng đường dẫn EXE đã chọn ở phía trước. Bạn có thể đổi game khi đã dừng. Nếu tổ hợp bị ứng dụng khác chiếm, ứng dụng sẽ báo lỗi và giữ phím tắt cũ. Nếu trò chơi chạy với quyền quản trị, hãy chạy ứng dụng cùng mức quyền. Hãy chỉ sử dụng theo các quy định áp dụng cho tài khoản và trò chơi của bạn.
+Bộ đếm hồi chiêu bắt đầu khi ứng dụng gửi phím; đây là thời gian do bạn nhập, không phải nhận diện trực tiếp trạng thái trong game. Nếu hồi chiêu thực tế thay đổi do trang bị, giảm hồi chiêu hoặc hiệu ứng khác, hãy điều chỉnh giá trị tương ứng. Mở game, bấm **Chọn game**, chọn cửa sổ game rồi bấm **Chọn**. Bấm **Làm mới** nếu game vừa mở. Nếu game chưa mở hoặc không hiện trong danh sách, dùng **Chọn tệp EXE** và chọn tệp chạy game, không phải trình khởi chạy. Auto Skill nhận diện đích theo đường dẫn EXE, không theo từng cửa sổ. Nếu mở nhiều cửa sổ từ cùng tệp EXE, cửa sổ nào ở phía trước cũng được tính là đích. Bạn có thể đổi game khi đã dừng. Nếu tổ hợp bị ứng dụng khác chiếm, ứng dụng sẽ báo lỗi và giữ phím tắt cũ. Nếu trò chơi chạy với quyền quản trị, hãy chạy ứng dụng cùng mức quyền. Hãy chỉ sử dụng theo các quy định áp dụng cho tài khoản và trò chơi của bạn.

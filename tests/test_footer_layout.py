@@ -5,6 +5,8 @@ import unittest
 from contextlib import ExitStack
 from unittest.mock import patch
 
+from tk_helpers import destroy_tk_root
+
 import auto_skill as app
 
 
@@ -20,7 +22,9 @@ class FooterLayoutTests(unittest.TestCase):
             self.root = tk.Tk()
         except tk.TclError as error:
             self.skipTest(f"Tk is unavailable: {error}")
-        self.addCleanup(self.root.destroy)
+        self.addCleanup(destroy_tk_root, self.root)
+        original_scaling = self.root.tk.call("tk", "scaling")
+        self.addCleanup(self.root.tk.call, "tk", "scaling", original_scaling)
         self.root.tk.call("tk", "scaling", 96 / 72)
         self.controller = app.SkillController(self.root)
         self.root.geometry("480x660-5000+0")

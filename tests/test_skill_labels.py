@@ -5,6 +5,8 @@ import tkinter as tk
 import unittest
 from unittest.mock import patch
 
+from tk_helpers import destroy_tk_root
+
 import auto_skill as app
 
 
@@ -25,7 +27,9 @@ class SkillLabelTests(unittest.TestCase):
             self.root = tk.Tk()
         except tk.TclError as error:
             self.skipTest(f"Tk is unavailable: {error}")
-        self.addCleanup(self.root.destroy)
+        self.addCleanup(destroy_tk_root, self.root)
+        original_scaling = self.root.tk.call("tk", "scaling")
+        self.addCleanup(self.root.tk.call, "tk", "scaling", original_scaling)
         self.root.tk.call("tk", "scaling", 96 / 72)
         self.controller = app.SkillController(self.root)
         self.root.update()
@@ -45,6 +49,15 @@ class SkillLabelTests(unittest.TestCase):
                 self.assertEqual(self.root.winfo_width(), 480)
                 self.assertFalse(controller.skill_compact_layout)
                 for row, key in enumerate(representative_keys):
+                    controls = [
+                        control
+                        for control, _state in controller.skill_row_controls[6 * row : 6 * row + 6]
+                    ]
+                    self.assertEqual(
+                        {int(control.grid_info()["row"]) for control in controls}, {row}
+                    )
+                    right = controls[-1].winfo_x() + controls[-1].winfo_width()
+                    self.assertLessEqual(right, controller.skill_canvas.winfo_width())
                     for combo, label in (
                         (controller.skill_group_combos[row], controller._tr(app.KEY_TO_GROUP[key])),
                         (controller.skill_key_combos[row], controller._tr(key)),
@@ -71,10 +84,14 @@ class SkillLabelTests(unittest.TestCase):
                         control for control, _ in c.skill_row_controls[6 * row : 6 * row + 6]
                     ]
                     inputs = controls[1:]
-                    self.assertEqual(len({w.winfo_rooty() for w in inputs}), 1)
-                    self.assertEqual(
-                        {w.winfo_height() for w in inputs}, {app.Rhea.control_height(self.root)}
-                    )
+                    # Clam can round a readonly combobox one pixel shorter on
+                    # a high-DPI display, even after pinning Tk text scaling.
+                    centers = [w.winfo_rooty() + w.winfo_height() / 2 for w in inputs]
+                    self.assertLessEqual(max(centers) - min(centers), 1)
+                    for widget in inputs:
+                        self.assertAlmostEqual(
+                            widget.winfo_height(), app.Rhea.control_height(self.root), delta=1
+                        )
                     edges = [(w.winfo_rootx(), w.winfo_width()) for w in inputs]
                     if first_control_edges is None:
                         first_control_edges = edges

@@ -3,6 +3,8 @@ import unittest
 from tkinter import ttk
 from unittest.mock import patch
 
+from tk_helpers import destroy_tk_root
+
 import auto_skill as app
 
 
@@ -12,7 +14,7 @@ class PickerPresentationTests(unittest.TestCase):
             root = tk.Tk()
         except tk.TclError as error:
             self.skipTest(f"Tk display unavailable: {error}")
-        self.addCleanup(root.destroy)
+        self.addCleanup(destroy_tk_root, root)
         view = app.SkillController.__new__(app.SkillController)
         view.root = root
         view.language = "en"
@@ -70,7 +72,7 @@ class PickerPresentationTests(unittest.TestCase):
             root = tk.Tk()
         except tk.TclError as error:
             self.skipTest(f"Tk display unavailable: {error}")
-        self.addCleanup(root.destroy)
+        self.addCleanup(destroy_tk_root, root)
         view = app.SkillController.__new__(app.SkillController)
         view.root = root
         view.language = "en"
@@ -104,7 +106,7 @@ class PickerPresentationTests(unittest.TestCase):
             root = tk.Tk()
         except tk.TclError as error:
             self.skipTest(f"Tk display unavailable: {error}")
-        self.addCleanup(root.destroy)
+        self.addCleanup(destroy_tk_root, root)
         original_scaling = root.tk.call("tk", "scaling")
         self.addCleanup(root.tk.call, "tk", "scaling", original_scaling)
         root.tk.call("tk", "scaling", 2.6667)
