@@ -9,5 +9,10 @@
   },
   "engines": {
     "node": ">=22"
+  },
+  "overrides": {
+    "micromark-extension-math": {
+      "katex": "0.18.2"
+    }
   }
 }
