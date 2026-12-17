@@ -325,6 +325,9 @@ ENGLISH_TEXT = {
     "Xóa profile '{name}'?": "Delete profile '{name}'?",
     "Lưu thay đổi của profile '{name}' trước khi xóa?\n\nChọn Không để bỏ thay đổi hoặc Hủy để giữ profile.": "Save changes to '{name}' before deleting it?\n\nChoose No to discard changes or Cancel to keep the profile.",
     "Đã xóa hồ sơ {name}; đã nạp {replacement}": "Deleted profile {name}; loaded {replacement}",
+    "Không thể hoàn tất xóa hồ sơ hoặc khôi phục cài đặt. Hãy mở lại ứng dụng để nạp dữ liệu mới nhất.": (
+        "Could not restore settings after the profile deletion failed. Reopen the app to load the latest data."
+    ),
     "Không đăng ký được {hotkey}: {reason} · Dùng nút trong cửa sổ": "Could not register {hotkey}: {reason} · Use the buttons in the window",
     "tổ hợp này đang được ứng dụng khác sử dụng": "this shortcut is already in use by another application",
     "Windows báo lỗi {code}: {error}": "Windows error {code}: {error}",
@@ -1054,9 +1057,10 @@ class SkillController:
                     active_profile = draft_name
                 else:
                     active_profile = next(iter(self.profiles))
+            startup_profile = self.profiles[active_profile]
             # A settings draft only belongs to the profile recorded beside it.
-            if draft_name != active_profile:
-                startup_profile = self.profiles[active_profile]
+            if draft_name == active_profile:
+                startup_profile = self._profile_with_draft(startup_profile, saved_settings)
         saved_skills = self._load_skill_configs(startup_profile, preserve_invalid_cooldowns=True)
         self.active_profile_name = active_profile
         self.profile_name = tk.StringVar(value=active_profile)
@@ -1524,6 +1528,24 @@ class SkillController:
             "interval": str(settings.get("interval", "1000")),
             "key_gap": str(settings.get("key_gap", "80")),
         }
+
+    @classmethod
+    def _profile_with_draft(cls, profile, draft):
+        merged = profile.copy()
+        skills = draft.get("skills")
+        modern_skills = isinstance(skills, list) and (
+            not skills or any(isinstance(skill, dict) for skill in skills[: len(KEY_BINDINGS)])
+        )
+        legacy_skills = any(
+            isinstance(draft.get(field), list) for field in ("enabled", "skill_keys", "cooldowns")
+        )
+        if modern_skills or legacy_skills:
+            merged["skills"] = cls._load_skill_configs(draft, preserve_invalid_cooldowns=True)
+        for field in ("interval", "key_gap"):
+            value = draft.get(field)
+            if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+                merged[field] = value
+        return merged
 
     def _profile_from_current(self):
         return {
@@ -3517,25 +3539,28 @@ class SkillController:
         ):
             return False
 
-        previous_profiles = self.profiles.copy()
         previous_active_name = self.active_profile_name
-        self.profiles.pop(name)
         deleting_active = name == previous_active_name
         if deleting_active:
-            self.active_profile_name = next(iter(self.profiles))
-        replacement_name = self.active_profile_name
-        replacement = self.profiles[replacement_name]
-        profiles_saved = self._save_profiles()
-        if not profiles_saved or (
-            deleting_active and not self._save_settings(profile_override=replacement)
-        ):
-            self.profiles = previous_profiles
+            replacement_name = next(candidate for candidate in self.profiles if candidate != name)
+            replacement = self.profiles[replacement_name]
+            self.active_profile_name = replacement_name
+            # Save settings before removing the preset. On interruption the old preset still exists.
+            if not self._save_settings(profile_override=replacement):
+                self.active_profile_name = previous_active_name
+                return False
+        previous_profiles = self.profiles.copy()
+        self.profiles.pop(name)
+        if not self._save_profiles():
             self.active_profile_name = previous_active_name
+            self.profiles = previous_profiles
             self.profile_name.set(previous_active_name)
             self._refresh_profile_choices()
-            if profiles_saved:
-                # The snapshot check prevents rollback from overwriting a newer external save.
-                self._save_profiles()
+            if deleting_active and not self._save_settings():
+                # The snapshot check protects edits made by other windows during this operation.
+                self._set_status(
+                    "Không thể hoàn tất xóa hồ sơ hoặc khôi phục cài đặt. Hãy mở lại ứng dụng để nạp dữ liệu mới nhất."
+                )
             return False
         if deleting_active:
             self._apply_profile_data(replacement_name, replacement)

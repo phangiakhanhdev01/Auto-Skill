@@ -100,6 +100,38 @@ class ProfileSafetyTests(unittest.TestCase):
         self.assert_profile(controller, "Arcade", "3", 1500)
         self.assertTrue(controller._profile_has_unsaved_changes())
 
+    def test_metadata_only_settings_do_not_hide_matching_preset(self):
+        self.write_profiles(active="Boss")
+        metadata = {"active_profile": "Boss", "language": "en", "skills": [None, 17]}
+        self.settings_path.write_text(json.dumps(metadata), encoding="utf-8")
+        controller = self.open_controller()
+
+        self.assert_profile(controller, "Boss", "2", 2345)
+        self.assertEqual(controller.language, "en")
+        self.assertFalse(controller._profile_has_unsaved_changes())
+
+    def test_partial_legacy_timing_keeps_saved_skills(self):
+        self.write_profiles(active="Boss")
+        metadata = {"active_profile": "Boss", "interval": "700"}
+        self.settings_path.write_text(json.dumps(metadata), encoding="utf-8")
+        controller = self.open_controller()
+
+        self.assert_profile(controller, "Boss", "2", 700)
+
+    def test_named_legacy_arrays_and_explicit_empty_skills_keep_existing_defaults(self):
+        self.write_profiles(active="Boss")
+        settings = {"active_profile": "Boss", "skills": [], "skill_keys": ["4"]}
+        self.settings_path.write_text(json.dumps(settings), encoding="utf-8")
+        controller = self.open_controller()
+        self.assert_profile(controller, "Boss", "4", 2345)
+        self.assertEqual(len(controller.skill_keys), app.DEFAULT_SKILL_COUNT)
+
+        settings.pop("skill_keys")
+        self.settings_path.write_text(json.dumps(settings), encoding="utf-8")
+        reopened = self.open_controller(another=True)
+        self.assert_profile(reopened, "Boss", "1", 2345)
+        self.assertEqual(len(reopened.skill_keys), app.DEFAULT_SKILL_COUNT)
+
     def test_legacy_profiles_without_active_marker_keep_matching_settings_draft(self):
         self.write_profiles()
         self.write_settings("Boss")
@@ -123,8 +155,14 @@ class ProfileSafetyTests(unittest.TestCase):
         self.write_settings("Arcade", interval=1550)
         external_settings = self.settings_path.read_bytes()
 
-        with patch.object(controller, "_askyesno", return_value=True):
+        with (
+            patch.object(controller, "_askyesno", return_value=True),
+            patch.object(
+                controller, "_save_profiles", wraps=controller._save_profiles
+            ) as save_profiles,
+        ):
             self.assertFalse(controller.delete_selected_profile())
+        save_profiles.assert_not_called()
         self.assert_profile(controller, "Arcade", "3", 1500)
         self.assertTrue(controller._profile_has_unsaved_changes())
         self.assertEqual(controller._settings_save_failure, "stale")
@@ -134,6 +172,56 @@ class ProfileSafetyTests(unittest.TestCase):
 
         reopened = self.open_controller(another=True)
         self.assert_profile(reopened, "Arcade", "3", 1550)
+
+    def test_active_delete_restores_settings_if_profiles_cannot_be_written(self):
+        self.write_profiles(active="Arcade")
+        self.write_settings("Arcade")
+        controller = self.open_controller()
+        self.assertTrue(controller._save_settings())
+        before = self.settings_path.read_bytes()
+        profiles_before = self.profiles_path.read_bytes()
+        write_json = app._write_json_atomically
+
+        def fail_profiles(path, data):
+            if path == self.profiles_path:
+                raise PermissionError("test profile lock")
+            return write_json(path, data)
+
+        with (
+            patch.object(controller, "_askyesno", return_value=True),
+            patch.object(app, "_write_json_atomically", side_effect=fail_profiles),
+        ):
+            self.assertFalse(controller.delete_selected_profile())
+        self.assert_profile(controller, "Arcade", "3", 1500)
+        self.assertEqual(self.settings_path.read_bytes(), before)
+        self.assertEqual(self.profiles_path.read_bytes(), profiles_before)
+        self.assertIn("Could not save profile", controller.status.get())
+
+    def test_active_delete_reports_failed_compensation_and_preserves_external_settings(self):
+        self.write_profiles(active="Arcade")
+        self.write_settings("Arcade")
+        controller = self.open_controller()
+        profiles_before = self.profiles_path.read_bytes()
+
+        def fail_profiles_with_concurrent_save():
+            self.write_settings("Boss", interval=2020)
+            return False
+
+        with (
+            patch.object(controller, "_askyesno", return_value=True),
+            patch.object(
+                controller, "_save_profiles", side_effect=fail_profiles_with_concurrent_save
+            ),
+        ):
+            self.assertFalse(controller.delete_selected_profile())
+        self.assert_profile(controller, "Arcade", "3", 1500)
+        self.assertEqual(self.profiles_path.read_bytes(), profiles_before)
+        self.assertEqual(json.loads(self.settings_path.read_bytes())["interval"], "2020")
+        self.assertIn("Could not restore settings", controller.status.get())
+        self.assertIn("Reopen", controller.status.get())
+
+        reopened = self.open_controller(another=True)
+        self.assert_profile(reopened, "Arcade", "1", 1234)
 
     def test_invalid_cooldown_prevents_save_and_save_as(self):
         self.write_profiles(active="Arcade")
