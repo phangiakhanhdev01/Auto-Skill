@@ -1,0 +1,90 @@
+import json
+import os
+import tempfile
+import tkinter as tk
+import unittest
+from unittest.mock import patch
+
+import auto_skill as app
+
+
+class SkillLabelTests(unittest.TestCase):
+    def setUp(self):
+        app_data = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {"APPDATA": app_data}))
+        self.enterContext(
+            patch.multiple(
+                app.SkillController,
+                _hotkey_worker=lambda *_args: None,
+                _poll_hotkeys=lambda *_args: None,
+                _auto_update_check=lambda *_args: None,
+                _poll_update=lambda *_args: None,
+            )
+        )
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk is unavailable: {error}")
+        self.addCleanup(self.root.destroy)
+        self.root.tk.call("tk", "scaling", 96 / 72)
+        self.controller = app.SkillController(self.root)
+        self.root.update()
+
+    def test_long_labels_fit_in_both_languages_at_default_width(self):
+        controller = self.controller
+        representative_keys = ("F12", "Mũi tên xuống", "Windows phải", "Chuột giữa")
+        controller._apply_profile_data(
+            controller.active_profile_name,
+            {"skills": [{"key": key} for key in representative_keys]},
+        )
+        for language in ("vi", "en"):
+            with self.subTest(language=language):
+                if controller.language != language:
+                    controller.toggle_language()
+                self.root.update()
+                self.assertEqual(self.root.winfo_width(), 480)
+                self.assertFalse(controller.skill_compact_layout)
+                for row, key in enumerate(representative_keys):
+                    for combo, label in (
+                        (controller.skill_group_combos[row], controller._tr(app.KEY_TO_GROUP[key])),
+                        (controller.skill_key_combos[row], controller._tr(key)),
+                    ):
+                        with self.subTest(label=label):
+                            self.assertEqual(combo.get(), label)
+                            self.assertIn(label, combo.cget("values"))
+                            self.assertEqual(combo.grid_info()["row"], row)
+                            self.assertEqual(combo.xview(), (0.0, 1.0))
+
+    def test_long_list_preserves_one_line_rows_with_scrollbar_and_three_digit_numbers(self):
+        controller = self.controller
+        controller._apply_profile_data(
+            controller.active_profile_name,
+            {"skills": [{"key": key} for key in list(app.KEY_BINDINGS)[:105]]},
+        )
+        self.root.update()
+        self.assertEqual(self.root.winfo_width(), 480)
+        self.assertTrue(controller.skill_scrollbar.winfo_ismapped())
+        self.assertFalse(controller.skill_compact_layout)
+        for combo in controller.skill_group_combos + controller.skill_key_combos:
+            self.assertEqual(combo.xview(), (0.0, 1.0))
+
+    def test_selecting_long_localized_labels_preserves_canonical_profile_values(self):
+        controller = self.controller
+        controller.toggle_language()
+        group_combo = controller.skill_group_combos[0]
+        key_combo = controller.skill_key_combos[0]
+        group_combo.current(group_combo.cget("values").index("Navigation"))
+        group_combo.event_generate("<<ComboboxSelected>>")
+        key_combo.current(key_combo.cget("values").index("Right Windows"))
+        self.assertTrue(controller.save_selected_profile())
+        values = json.loads(controller.settings_path.read_text(encoding="utf-8"))
+        profiles = json.loads(controller.profiles_path.read_text(encoding="utf-8"))
+        for skills in (
+            values["skills"],
+            profiles["profiles"][controller.active_profile_name]["skills"],
+        ):
+            self.assertEqual(skills[0]["group"], "Điều hướng")
+            self.assertEqual(skills[0]["key"], "Windows phải")
+        controller.toggle_language()
+        self.assertEqual(group_combo.get(), "Điều hướng")
+        self.assertEqual(key_combo.get(), "Windows phải")

@@ -1865,6 +1865,7 @@ class SkillController:
             lightcolor=[("focus", Rhea.FOCUS)],
             darkcolor=[("focus", Rhea.FOCUS)],
         )
+        style.configure("SkillRow.Skill.TCombobox", arrowsize=12, padding=(1, 2))
         style.configure(
             "Profile.TMenubutton",
             background=Rhea.SECONDARY,
@@ -2186,6 +2187,16 @@ class SkillController:
         self.skill_header_frame = tk.Frame(skill_panel, bg=Rhea.CARD)
         self.skill_header_frame.configure(height=23)
         self.skill_header_font = tkfont.Font(root=self.root, font=Rhea.CAPTION_STRONG_FONT)
+        skill_font = tkfont.Font(root=self.root, font=Rhea.CONTROL_FONT)
+        self.skill_combo_text_widths = tuple(
+            max(
+                skill_font.measure(label)
+                for value in values
+                for label in (value, ENGLISH_TEXT.get(value, value))
+            )
+            for values in (KEY_GROUP_OPTIONS, KEY_BINDINGS, SKILL_PRESS_MODES)
+        )
+        self.skill_combo_character_width = skill_font.measure("0")
         self.skill_compact_layout = None
         self.skill_header_frame.grid_propagate(False)
         self.skill_header_frame.grid(row=0, column=0, sticky="ew", padx=(4, 2))
@@ -2946,8 +2957,8 @@ class SkillController:
                 textvariable=self.skill_groups[index],
                 values=tuple(self._tr(group) for group in KEY_GROUP_OPTIONS),
                 state="readonly",
-                width=12,
-                style="Skill.TCombobox",
+                width=1,
+                style="SkillRow.Skill.TCombobox",
             )
             self.skill_group_combos.append(group_combo)
             group_combo.grid(row=row, column=1, sticky="w", padx=(0, 5), pady=1)
@@ -2969,8 +2980,8 @@ class SkillController:
                     ]
                 ),
                 state="readonly",
-                width=9,
-                style="Skill.TCombobox",
+                width=1,
+                style="SkillRow.Skill.TCombobox",
             )
             key_combo.grid(row=row, column=2, sticky="w", padx=(0, 5), pady=1)
             self.skill_key_combos.append(key_combo)
@@ -2981,8 +2992,8 @@ class SkillController:
                 textvariable=self.skill_modes[index],
                 values=tuple(self._tr(mode) for mode in SKILL_PRESS_MODES),
                 state="readonly",
-                width=5,
-                style="Skill.TCombobox",
+                width=1,
+                style="SkillRow.Skill.TCombobox",
             )
             self.skill_mode_combos.append(mode_combo)
             mode_combo.grid(row=row, column=3, sticky="w", padx=(0, 5), pady=1)
@@ -2992,7 +3003,7 @@ class SkillController:
                 self.skill_rows_frame,
                 textvariable=self.cooldowns[index],
                 style="Picker.TEntry",
-                width=7,
+                width=5,
                 justify="center",
             )
             cooldown_entry.grid(row=row, column=4, sticky="w", padx=(0, 5), pady=1)
@@ -3102,12 +3113,18 @@ class SkillController:
         column_widths = [
             max(control.winfo_reqwidth() for control, _state in column) for column in zip(*rows)
         ]
+        for index, text_width in enumerate(self.skill_combo_text_widths, start=1):
+            # The width=1 request is one zero glyph plus the Clam field and arrow.
+            column_widths[index] += text_width - self.skill_combo_character_width + 2
         for index, label in enumerate(self.skill_headings):
             # Reserve space for either language, without a measurement loop when translated.
+            headings = (label, ENGLISH_TEXT.get(label, label))
+            if index == 4:
+                # The cooldown unit may wrap; keep the editable value on the same row.
+                headings = tuple(word for heading in headings for word in heading.split())
             column_widths[index] = max(
                 column_widths[index],
-                self.skill_header_font.measure(label) + 4,
-                self.skill_header_font.measure(ENGLISH_TEXT.get(label, label)) + 4,
+                max(self.skill_header_font.measure(text) for text in headings) + 4,
             )
         gaps = (2, 2, 2, 2, 2, 0)
         minimums = [value + gap for value, gap in zip(column_widths, gaps)]
@@ -3141,7 +3158,7 @@ class SkillController:
                     control.grid(
                         row=index,
                         column=column,
-                        sticky="w",
+                        sticky="ew" if 1 <= column <= 4 else "w",
                         padx=(0, gap),
                         pady=1,
                     )
