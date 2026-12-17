@@ -8,7 +8,7 @@
 
 - `python diablo_skill_controller.py` starts the app on Windows (Python 3.10+).
 - `python -m unittest discover -s tests -v` runs the test suite.
-- `python -m pip install pyinstaller; .\build.ps1` installs the packager and creates `dist\DiabloSkillController.exe`. The script prefers `.venv\Scripts\python.exe` when available.
+- `python -m pip install pyinstaller; .\build.ps1` installs the packager and creates `dist\SkillController.exe`. The script prefers `.venv\Scripts\python.exe` when available.
 
 The app uses the Python standard library at runtime. It checks for Windows at startup, so run the app and its tests on Windows.
 
@@ -26,4 +26,4 @@ This checkout has no Git history or PR template from which to infer a project-sp
 
 ## Multi-agent development
 
-Use [the AutoSkill multi-agent workflow](docs/QUY-TRINH-SUBAGENT.md) to divide work, isolate patches, and verify the integrated result.
+Use [the Skill Controller multi-agent workflow](docs/QUY-TRINH-SUBAGENT.md) to divide work, isolate patches, and verify the integrated result.

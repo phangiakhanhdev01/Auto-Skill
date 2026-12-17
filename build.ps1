@@ -47,12 +47,12 @@ VSVersionInfo(
     kids=[
         StringFileInfo(
             [StringTable('040904B0', [
-                StringStruct('CompanyName', 'AutoSkill'),
-                StringStruct('FileDescription', 'Diablo III Skill Controller'),
+                StringStruct('CompanyName', 'Skill Controller'),
+                StringStruct('FileDescription', 'Skill Controller'),
                 StringStruct('FileVersion', '$version'),
-                StringStruct('InternalName', 'DiabloSkillController'),
-                StringStruct('OriginalFilename', 'DiabloSkillController.exe'),
-                StringStruct('ProductName', 'Diablo III Skill Controller'),
+                StringStruct('InternalName', 'SkillController'),
+                StringStruct('OriginalFilename', 'SkillController.exe'),
+                StringStruct('ProductName', 'Skill Controller'),
                 StringStruct('ProductVersion', '$version')
             ])]
         ),
@@ -152,7 +152,7 @@ try {
         --noconfirm `
         --onefile `
         --windowed `
-        --name "DiabloSkillController" `
+        --name "SkillController" `
         --icon $iconPath `
         --add-data "$logoPng;assets" `
         --add-data "$versionPath;." `
@@ -169,4 +169,4 @@ finally {
     Pop-Location
 }
 
-Write-Host "Portable app created: $(Join-Path $distDir 'DiabloSkillController.exe')"
+Write-Host "Portable app created: $(Join-Path $distDir 'SkillController.exe')"

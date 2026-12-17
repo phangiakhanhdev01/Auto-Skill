@@ -730,7 +730,7 @@ class RoundedButton(tk.Canvas):
 class SkillController:
     def __init__(self, root):
         self.root = root
-        self.root.title(f"Diablo III | Skill Controller v{APP_VERSION}")
+        self.root.title(f"Skill Controller v{APP_VERSION}")
         self.root.geometry("520x660")
         self.root.minsize(480, 660)
         self.root.configure(bg="#171b1d")
