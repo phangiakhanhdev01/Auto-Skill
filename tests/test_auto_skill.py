@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import diablo_skill_controller as app
+import auto_skill as app
 
 
 class PureLogicTests(unittest.TestCase):
@@ -258,7 +258,7 @@ class Win32BoundaryTests(unittest.TestCase):
             return 1
 
         def set_image_path(_process, _flags, buffer, _length):
-            buffer.value = r"C:\Games\Diablo III64.exe"
+            buffer.value = r"C:\Games\Example.exe"
             return 1
 
         with patch.object(app.user32, "GetForegroundWindow", return_value=1), \
@@ -266,11 +266,11 @@ class Win32BoundaryTests(unittest.TestCase):
              patch.object(app.kernel32, "OpenProcess", return_value=42), \
              patch.object(app.kernel32, "QueryFullProcessImageNameW", side_effect=set_image_path), \
              patch.object(app.kernel32, "CloseHandle") as close_handle:
-            self.assertEqual(app.foreground_process_name(), "diablo iii64.exe")
+            self.assertEqual(app.foreground_process_path(), r"c:\games\example.exe")
         close_handle.assert_called_once_with(42)
 
         with patch.object(app.user32, "GetForegroundWindow", return_value=0):
-            self.assertEqual(app.foreground_process_name(), "")
+            self.assertEqual(app.foreground_process_path(), "")
 
 
 class ControllerTestCase(unittest.TestCase):
@@ -289,7 +289,34 @@ class ControllerTestCase(unittest.TestCase):
             self.skipTest(f"Tk is unavailable: {error}")
         self.addCleanup(self._destroy_root)
         self.controller = app.SkillController(self.root)
+        self.controller.game_path = r"c:\games\example.exe"
         self.root.update()
+
+    def test_start_without_explicit_game_selection_is_blocked(self):
+        controller = self.controller
+        controller.game_path = ""
+        with patch.object(controller, "_showerror") as error, patch.object(controller, "_tick") as tick:
+            controller.start()
+        self.assertFalse(controller.running)
+        self.assertEqual(error.call_count, 1)
+        tick.assert_not_called()
+
+    def test_game_picker_saves_path_and_cancel_preserves_selection(self):
+        controller = self.controller
+        game = Path(self.app_data.name) / "Sample.exe"
+        game.touch()
+        with patch.object(app.filedialog, "askopenfilename", return_value=str(game)):
+            controller._choose_game()
+        expected = app.normalize_game_path(str(game))
+        self.assertEqual(controller.game_path, expected)
+        self.assertEqual(controller._load_settings()["game_path"], expected)
+        with patch.object(app.filedialog, "askopenfilename", return_value=""):
+            controller._choose_game()
+        self.assertEqual(controller.game_path, expected)
+        controller.running = True
+        with patch.object(app.filedialog, "askopenfilename") as picker:
+            controller._choose_game()
+        picker.assert_not_called()
 
     def test_profile_toolbar_keeps_save_and_localizes_secondary_actions(self):
         controller = self.controller
@@ -397,7 +424,7 @@ class ControllerTestCase(unittest.TestCase):
         c._set_runtime_state("waiting")
         wait_message = next(
             source for source, english in app.ENGLISH_TEXT.items()
-            if english == "Waiting for game · Bring Diablo III to the foreground"
+            if english == "Waiting for game · Bring the selected game to the foreground"
         )
         c._set_status(wait_message)
         c._set_runtime_state("running")
@@ -1298,6 +1325,8 @@ class ControllerTestCase(unittest.TestCase):
 class SchedulerTests(unittest.TestCase):
     def _controller(self):
         controller = object.__new__(app.SkillController)
+        controller.game_path = r"c:\games\example.exe"
+        controller.choosing_game = False
         controller.stopping = False
         controller.closing = False
         controller.runtime_state = "stopped"
@@ -1333,18 +1362,18 @@ class SchedulerTests(unittest.TestCase):
         controller._render_runtime_state()
         self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Stopped")
 
-        with patch.object(app, "foreground_process_name", return_value="diablo iii.exe") as foreground, patch.object(app, "release_key"):
+        with patch.object(app, "foreground_process_path", return_value=r"c:\games\example.exe") as foreground, patch.object(app, "release_key"):
             controller._tick()
             self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Running")
             controller._set_status("Settings saved")
             self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Running")
-            foreground.return_value = "notepad.exe"
+            foreground.return_value = r"c:\other\example.exe"
             controller._tick()
-            self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Waiting for Diablo III")
+            self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Waiting for selected game")
 
         controller.language = "vi"
         controller._render_runtime_state()
-        self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Chờ Diablo III")
+        self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Chờ game đã chọn")
 
     def test_runtime_state_shows_release_until_stop_cleanup_succeeds(self):
         controller = self._controller_for_stop_dialog()
@@ -1360,7 +1389,7 @@ class SchedulerTests(unittest.TestCase):
 
     def test_held_input_bounds_focus_poll_interval(self):
         controller = self._controller()
-        with patch.object(app, "foreground_process_name", return_value="diablo iii.exe"):
+        with patch.object(app, "foreground_process_path", return_value=r"c:\games\example.exe"):
             controller._tick()
 
         self.assertEqual(controller.root.after.call_args.args[0], 100)
@@ -1368,7 +1397,7 @@ class SchedulerTests(unittest.TestCase):
     def test_held_input_releases_when_focus_is_lost(self):
         controller = self._controller()
         controller.skill_next_press_at = [float("inf")]
-        with patch.object(app, "foreground_process_name", return_value="notepad.exe"), patch.object(app, "release_key") as release:
+        with patch.object(app, "foreground_process_path", return_value=r"c:\other\example.exe"), patch.object(app, "release_key") as release:
             controller._tick()
 
         release.assert_called_once_with("1")
@@ -1387,7 +1416,7 @@ class SchedulerTests(unittest.TestCase):
         controller.skill_modes = [Mock(get=Mock(return_value="Press"))]
         controller.interval_ms = 1000
 
-        with patch.object(app, "foreground_process_name", return_value="diablo iii.exe"), patch.object(app, "press_key") as press, patch.object(app, "release_key") as release, patch.object(app.time, "sleep"):
+        with patch.object(app, "foreground_process_path", return_value=r"c:\games\example.exe"), patch.object(app, "press_key") as press, patch.object(app, "release_key") as release, patch.object(app.time, "sleep"):
             app.SkillController._dispatch_next_skill(controller)
 
         press.assert_called_once_with("A")
@@ -1406,7 +1435,7 @@ class SchedulerTests(unittest.TestCase):
         controller.skill_keys = [Mock(get=Mock(return_value="1"))]
         controller.skill_modes = [Mock(get=Mock(return_value="Hold"))]
 
-        with patch.object(app, "foreground_process_name", return_value="diablo iii.exe"), patch.object(app, "press_key") as press, patch.object(app, "release_key") as release:
+        with patch.object(app, "foreground_process_path", return_value=r"c:\games\example.exe"), patch.object(app, "press_key") as press, patch.object(app, "release_key") as release:
             app.SkillController._dispatch_next_skill(controller)
 
         press.assert_called_once_with("1")
@@ -1562,7 +1591,7 @@ class SchedulerTests(unittest.TestCase):
         controller.cooldown_values = [0.125, 0.0]
         controller.key_gap_ms = 125
 
-        with patch.object(app, "foreground_process_name", return_value="diablo iii.exe"), patch.object(app, "press_key") as press, patch.object(app, "release_key"), patch.object(app.time, "sleep"), patch.object(app.time, "monotonic", return_value=10.0) as clock:
+        with patch.object(app, "foreground_process_path", return_value=r"c:\games\example.exe"), patch.object(app, "press_key") as press, patch.object(app, "release_key"), patch.object(app.time, "sleep"), patch.object(app.time, "monotonic", return_value=10.0) as clock:
             controller._tick()
             gap_callback = controller.root.after.call_args_list[0].args[1]
             clock.return_value = 10.125

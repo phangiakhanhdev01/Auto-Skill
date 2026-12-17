@@ -13,7 +13,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from ctypes import wintypes
 from pathlib import Path
-from tkinter import ttk
+from tkinter import filedialog, ttk
 
 if sys.platform != "win32":
     raise SystemExit("Ứng dụng này chỉ hỗ trợ Windows.")
@@ -56,7 +56,7 @@ DEFAULT_SKILL_COUNT = 5
 LANGUAGE_OPTIONS = ("vi", "en")
 RUNTIME_STATE_DISPLAY = {
     "stopped": ("Đã dừng", "Stopped", "#c6cfca"),
-    "waiting": ("Chờ Diablo III", "Waiting for Diablo III", "#edbd59"),
+    "waiting": ("Chờ game đã chọn", "Waiting for selected game", "#edbd59"),
     "running": ("Đang chạy", "Running", "#77b79a"),
     "releasing": ("Đang nhả phím/nút", "Releasing keys", "#edbd59"),
 }
@@ -118,7 +118,13 @@ ENGLISH_TEXT = {
     "DỪNG NGAY": "STOP NOW",
     "ĐẶT LẠI": "RESET",
     "ÁP DỤNG PHÍM TẮT": "APPLY HOTKEYS",
-    "Chỉ gửi phím khi Diablo III đang ở trước.": "Input is sent only while Diablo III is in the foreground.",
+    "Chọn game": "Choose game",
+    "Chưa chọn game": "No game selected",
+    "Chọn tệp EXE của game": "Choose the game's EXE",
+    "Tệp thực thi": "Executable files",
+    "Game không hợp lệ": "Invalid game",
+    "Hãy chọn tệp EXE của game.": "Select the game's EXE.",
+    "Chỉ gửi phím khi game đã chọn đang ở trước.": "Input is sent only while the selected game is in the foreground.",
     "Chữ cái": "Letters",
     "Số hàng trên": "Number row",
     "Phím chức năng": "Function keys",
@@ -217,21 +223,21 @@ ENGLISH_TEXT = {
     "Khoảng cách phải là số nguyên từ 100 đến 10000 ms.": "Interval must be a whole number between 100 and 10000 ms.",
     "Khoảng cách phải nằm trong khoảng 100 đến 10000 ms.": "Interval must be between 100 and 10000 ms.",
     "Khoảng cách giữa các phím phải là số nguyên từ 20 đến 1000 ms.": "Key delay must be a whole number between 20 and 1000 ms.",
-    "Đang chờ cửa sổ Diablo III": "Waiting for Diablo III",
+    "Đang chờ cửa sổ game đã chọn": "Waiting for selected game",
     "Một hoặc nhiều phím/nút chuột không được xác nhận đã nhả. Hãy kiểm tra đầu vào game.\n": "Windows did not confirm that one or more keys or mouse buttons were released. Check the game input.\n",
     "Không nhả được phím giữ": "Could not release held input",
     "Đang thử nhả phím/nút chưa xác nhận": "Retrying unconfirmed key/button releases",
     "Đang chạy · Tất cả kỹ năng đang hồi ({remaining:.1f}s)": "Running · All skills on cooldown ({remaining:.1f}s)",
     "Đang chờ game · Cửa sổ hiện tại: {window}": "Waiting for game · Current window: {window}",
     "Đang chờ game · Không đọc được cửa sổ hiện tại": "Waiting for game · Could not identify the current window",
-    "Đang chờ game · Hãy đưa Diablo III lên trước": "Waiting for game · Bring Diablo III to the foreground",
+    "Đang chờ game · Hãy đưa game đã chọn lên trước": "Waiting for game · Bring the selected game to the foreground",
     "Đợt gửi: {action} {key} · {sent}/{total} · còn {pending} chưa gửi": "Batch: {action} {key} · {sent}/{total} · {pending} remaining",
     "Đợt gửi hoàn tất: {sent}/{total} · {action} {key}": "Batch complete: {sent}/{total} · {action} {key}",
     "đang giữ": "holding",
     "đã gửi": "sent",
     "Không gửi được phím": "Could not send input",
     "Không nhận diện được phím {key!r}.": "Unrecognized key {key!r}.",
-    "Windows không xác nhận phím đã gửi. Hãy chạy ứng dụng cùng quyền với game và đảm bảo Diablo III đang ở cửa sổ phía trước.": "Windows did not confirm the input. Run the app with the same privileges as the game and ensure Diablo III is in the foreground.",
+    "Windows không xác nhận phím đã gửi. Hãy chạy ứng dụng cùng quyền với game và đảm bảo game đã chọn đang ở phía trước.": "Windows did not confirm the input. Run the app with the same privileges as the game and ensure the selected game is in the foreground.",
     "Windows không xác nhận thao tác nhả phím/nút chuột.": "Windows did not confirm the key or mouse button release.",
     "Lưu thay đổi của profile '{name}' trước khi thoát?\n\nChọn Không để bỏ thay đổi hoặc Hủy để tiếp tục sử dụng ứng dụng.": "Save changes to '{name}' before exiting?\n\nChoose No to discard changes or Cancel to keep using the app.",
     "Vẫn chưa nhả được một số phím/nút chuột. Hãy kiểm tra đầu vào game.\n\nVẫn thoát ứng dụng?": "Some keys or mouse buttons are still not released. Check the game input.\n\nExit anyway?",
@@ -485,7 +491,16 @@ kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 
 
-def foreground_process_name():
+def normalize_game_path(value):
+    if not isinstance(value, str) or not value or "\0" in value:
+        return ""
+    path = Path(value)
+    if not path.is_absolute() or path.suffix.casefold() != ".exe":
+        return ""
+    return os.path.normcase(os.path.normpath(value))
+
+
+def foreground_process_path():
     window = user32.GetForegroundWindow()
     process_id = wintypes.DWORD()
     if not window or not user32.GetWindowThreadProcessId(window, ctypes.byref(process_id)):
@@ -500,7 +515,9 @@ def foreground_process_name():
         path_length = wintypes.DWORD(len(image_path))
         if not kernel32.QueryFullProcessImageNameW(process, 0, image_path, ctypes.byref(path_length)):
             return ""
-        return Path(image_path.value).name.casefold()
+        if user32.GetForegroundWindow() != window:
+            return ""
+        return normalize_game_path(image_path.value)
     finally:
         kernel32.CloseHandle(process)
 
@@ -550,7 +567,7 @@ def press_key(key):
     _send_input_event(
         _key_input(key),
         "Windows không xác nhận phím đã gửi. Hãy chạy ứng dụng cùng quyền với game "
-        "và đảm bảo Diablo III đang ở cửa sổ phía trước.",
+        "và đảm bảo game đã chọn đang ở phía trước.",
     )
 
 
@@ -735,7 +752,7 @@ class SkillController:
         self.root.minsize(480, 660)
         self.root.configure(bg="#171b1d")
         try:
-            self.icon_image = tk.PhotoImage(file=str(resource_path("assets/diablo_skill_controller.png")))
+            self.icon_image = tk.PhotoImage(file=str(resource_path("assets/auto_skill.png")))
             self.root.iconphoto(True, self.icon_image)
         except tk.TclError:
             self.icon_image = None
@@ -745,6 +762,9 @@ class SkillController:
         self.profiles_path = app_data / "DiabloSkillController" / "profiles.json"
         self._settings_save_failure = None
         saved_settings = self._load_settings()
+        self.game_path = normalize_game_path(saved_settings.get("game_path"))
+        self.game_choice = tk.StringVar()
+        self.choosing_game = False
         self.language = saved_settings.get("language", "vi")
         if self.language not in LANGUAGE_OPTIONS:
             self.language = "vi"
@@ -817,7 +837,7 @@ class SkillController:
         self.hotkey_thread = threading.Thread(
             target=self._hotkey_worker,
             args=(self.hotkey_specs.copy(),),
-            name="DiabloSkillHotkeys",
+            name="AutoSkillHotkeys",
             daemon=True,
         )
         self.hotkey_thread.start()
@@ -852,6 +872,7 @@ class SkillController:
                 widget.configure(text=self._tr(widget.cget("text")))
 
         self.language_button.configure(text="EN" if self.language == "vi" else "VI")
+        self._render_game_choice()
         self.profile_menu_button.configure(text=self._tr("Tùy chọn"))
         for index, label in self.profile_menu_labels.items():
             self.profile_menu.entryconfigure(index, label=self._tr(label))
@@ -1390,6 +1411,7 @@ class SkillController:
             "stop_key": self.hotkey_specs[HOTKEY_STOP][1],
             "active_profile": self.active_profile_name,
             "language": self.language,
+            "game_path": self.game_path,
         }
         read_error = self._settings_read_error
         try:
@@ -1459,13 +1481,6 @@ class SkillController:
     def _build_ui(self):
         header = tk.Frame(self.root, bg="#202729", padx=18, pady=6)
         header.pack(fill="x")
-        tk.Label(
-            header,
-            text="NEPHALEM  /  DIABLO III",
-            bg="#202729",
-            fg="#d9a441",
-            font=("Segoe UI", 10, "bold"),
-        ).pack(anchor="w")
         title_row = tk.Frame(header, bg="#202729")
         title_row.pack(fill="x", pady=(1, 0))
         tk.Label(
@@ -1495,6 +1510,20 @@ class SkillController:
             fg="#81908e",
             font=("Segoe UI", 8),
         ).pack(side="right", anchor="e", pady=(5, 0))
+
+        game_row = tk.Frame(header, bg="#202729")
+        game_row.pack(fill="x", pady=(3, 0))
+        self.game_button = RoundedButton(
+            game_row, text="Chọn game", command=self._choose_game,
+            bg="#313a3b", fg="#f2f0e8", activebackground="#414c4c", activeforeground="#ffffff",
+            font=("Segoe UI", 9), padx=8, pady=3,
+        )
+        self.game_button.pack(side="left")
+        self.fixed_run_configuration_controls.append((self.game_button, tk.NORMAL))
+        tk.Label(
+            game_row, textvariable=self.game_choice, bg="#202729", fg="#f2f0e8",
+            font=("Segoe UI", 9), anchor="w", width=18,
+        ).pack(side="left", fill="x", expand=True, padx=(8, 0))
 
         content = tk.Frame(self.root, bg="#171b1d", padx=18, pady=4)
         content.pack(fill="both", expand=True)
@@ -1828,7 +1857,7 @@ class SkillController:
 
         tk.Label(
             content,
-            text="Chỉ gửi phím khi Diablo III đang ở trước.",
+            text="Chỉ gửi phím khi game đã chọn đang ở trước.",
             bg="#171b1d",
             fg="#81908e",
             font=("Segoe UI", 9),
@@ -2661,8 +2690,39 @@ class SkillController:
 
         return self.apply_hotkeys()
 
+    def _render_game_choice(self):
+        self.game_choice.set(Path(self.game_path).name if self.game_path else self._tr("Chưa chọn game"))
+
+    def _choose_game(self):
+        if self.running or self.stopping or self.closing or self.choosing_game:
+            return
+        self.choosing_game = True
+        try:
+            chosen = filedialog.askopenfilename(
+                title=self._tr("Chọn tệp EXE của game"),
+                filetypes=[(self._tr("Tệp thực thi"), "*.exe")],
+                parent=self.root,
+            )
+        finally:
+            self.choosing_game = False
+        if not chosen or self.closing:
+            return
+        target = normalize_game_path(chosen)
+        if not target or not Path(target).is_file():
+            self._showerror("Game không hợp lệ", "Hãy chọn tệp EXE của game.", parent=self.root)
+            return
+        self.game_path = target
+        self._render_game_choice()
+        self._save_settings()
+
+    def _is_target_foreground(self, foreground_path):
+        return bool(self.game_path and normalize_game_path(foreground_path) == self.game_path)
+
     def start(self):
-        if self.stopping or self.closing:
+        if self.stopping or self.closing or self.choosing_game:
+            return
+        if not self.game_path:
+            self._showerror("Chưa chọn game", "Hãy chọn tệp EXE của game.", parent=self.root)
             return
         if (self.held_skill_keys or self.pending_release_keys) and not self._release_held_skills():
             return
@@ -2724,7 +2784,7 @@ class SkillController:
             activebackground="#8bcaac",
         )
         self._set_runtime_state("waiting")
-        self._set_status("Đang chờ cửa sổ Diablo III")
+        self._set_status("Đang chờ cửa sổ game đã chọn")
         self._save_settings()
         self._tick()
 
@@ -2823,9 +2883,8 @@ class SkillController:
             self.after_id = self.root.after(250, self._tick)
             return
 
-        foreground_name = foreground_process_name()
-        game_processes = {"diablo iii.exe", "diablo iii64.exe"}
-        if foreground_name in game_processes:
+        foreground_path = foreground_process_path()
+        if self._is_target_foreground(foreground_path):
             enabled_slots = [index for index in range(len(self.enabled)) if self.enabled[index].get()]
             if not enabled_slots:
                 self.stop()
@@ -2870,7 +2929,8 @@ class SkillController:
             self._set_runtime_state("waiting")
             if self.held_skill_keys:
                 self._release_held_skills(show_errors=False)
-            if foreground_name:
+            if foreground_path:
+                foreground_name = Path(foreground_path).name
                 self._set_status("Đang chờ game · Cửa sổ hiện tại: {window}", window=foreground_name)
             else:
                 self._set_status("Đang chờ game · Không đọc được cửa sổ hiện tại")
@@ -2883,15 +2943,14 @@ class SkillController:
         if not self.running:
             return
 
-        game_processes = {"diablo iii.exe", "diablo iii64.exe"}
-        if foreground_process_name() not in game_processes:
+        if not self._is_target_foreground(foreground_process_path()):
             self._set_runtime_state("waiting")
             self._release_held_skills()
             self.pending_skill_slots.clear()
             self.dispatch_batch_slots.clear()
             self.dispatch_batch_total = 0
             self.dispatch_batch_sent = 0
-            self._set_status("Đang chờ game · Hãy đưa Diablo III lên trước")
+            self._set_status("Đang chờ game · Hãy đưa game đã chọn lên trước")
             return
 
         self._set_runtime_state("running")

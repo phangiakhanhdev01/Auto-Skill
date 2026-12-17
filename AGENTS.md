@@ -2,11 +2,11 @@
 
 ## Project Structure & Module Organization
 
-`diablo_skill_controller.py` contains the Windows desktop app, including its Tkinter interface and input handling. Automated tests live in `tests/test_diablo_skill_controller.py`; image and icon assets are in `assets/`. `build.ps1` packages the app, while `VERSION` and `CHANGELOG.md` hold release information. Treat `build/` and `dist/` as generated output.
+`auto_skill.py` contains the Windows desktop app, including its Tkinter interface and input handling. Automated tests live in `tests/test_auto_skill.py`; image and icon assets are in `assets/`. `build.ps1` packages the app, while `VERSION` and `CHANGELOG.md` hold release information. Treat `build/` and `dist/` as generated output.
 
 ## Build, Test, and Development Commands
 
-- `python diablo_skill_controller.py` starts the app on Windows (Python 3.10+).
+- `python auto_skill.py` starts the app on Windows (Python 3.10+).
 - `python -m unittest discover -s tests -v` runs the test suite.
 - `python -m pip install pyinstaller; .\build.ps1` installs the packager and creates `dist\AutoSkill.exe`. The script prefers `.venv\Scripts\python.exe` when available.
 
@@ -18,7 +18,7 @@ Use four spaces for indentation, `snake_case` for functions and variables, `Pasc
 
 ## Testing Guidelines
 
-Tests use the standard-library `unittest` framework. Add cases to `tests/test_diablo_skill_controller.py` with descriptive `test_...` names. The existing suite covers validation, persistence, input handling, and UI behavior using mocks and temporary files. No coverage threshold is configured.
+Tests use the standard-library `unittest` framework. Add cases to `tests/test_auto_skill.py` with descriptive `test_...` names. The existing suite covers validation, persistence, input handling, and UI behavior using mocks and temporary files. No coverage threshold is configured.
 
 ## Commits and Pull Requests
 
