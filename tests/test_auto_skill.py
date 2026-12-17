@@ -1826,6 +1826,9 @@ class SchedulerTests(unittest.TestCase):
         controller.enabled = [Mock(get=Mock(return_value=True))]
         controller.skill_next_press_at = [float("inf")]
         controller.cooldown_values = [0.0]
+        controller.cooldown_configs = [None]
+        controller.last_dispatch_at = float("-inf")
+        controller.skill_modes = [Mock(get=Mock(return_value="Press"))]
         controller.interval_ms = 10000
         controller.key_gap_ms = 80
         controller.dispatch_after_id = None
@@ -2112,7 +2115,7 @@ class SchedulerTests(unittest.TestCase):
         controller._showerror.assert_called_once()
         press.assert_not_called()
 
-    def test_batch_completion_rearms_tick_for_earliest_short_cooldown(self):
+    def test_key_gap_survives_batch_boundary_and_early_callback(self):
         controller = self._controller()
         controller.held_skill_keys = {}
         controller.after_id = None
@@ -2122,6 +2125,7 @@ class SchedulerTests(unittest.TestCase):
         controller.skill_next_press_at = [0.0, 0.0]
         controller.cooldown_values = [0.125, 0.0]
         controller.key_gap_ms = 125
+        controller.root.after.side_effect = lambda ms, callback: (ms, callback)
 
         with (
             patch.object(app, "foreground_process_path", return_value=r"c:\games\example.exe"),
@@ -2135,11 +2139,37 @@ class SchedulerTests(unittest.TestCase):
             clock.return_value = 10.125
             gap_callback()
             self.assertEqual(controller.skill_next_press_at, [10.125, 20.125])
-            self.assertEqual(controller.root.after.call_args.args[0], 1)
+            self.assertEqual(controller.root.after.call_args.args[0], 125)
             clock.return_value = 10.126
-            controller.root.after.call_args.args[1]()
+            controller.root.after.call_args.args[1]()  # An already queued/early tick.
+            self.assertEqual([item.args[0] for item in press.call_args_list], ["A", "B"])
+            clock.return_value = 10.250
+            controller.dispatch_after_id[1]()
 
         self.assertEqual([item.args[0] for item in press.call_args_list], ["A", "B", "A"])
+
+    def test_restart_preserves_only_the_same_skill_deadline(self):
+        for edit in ("none", "key", "mode", "cooldown", "default interval"):
+            with self.subTest(edit=edit):
+                c = self._controller_for_stop_dialog()
+                c.running = False
+                c.held_skill_keys.clear()
+                c.skill_next_press_at[0] = 0.0
+                c.cooldowns[0].get.return_value = "0" if edit == "default interval" else "3600"
+                c.start()
+                self.assertTrue(c.running)
+                c.skill_next_press_at[0] = 3610.0
+                c.stop()
+                if edit == "key":
+                    c.skill_keys[0].get.return_value = "B"
+                elif edit == "mode":
+                    c.skill_modes[0].get.return_value = "Hold"
+                elif edit == "cooldown":
+                    c.cooldowns[0].get.return_value = "0"
+                elif edit == "default interval":
+                    c.interval.get.return_value = "200"
+                c.start()
+                self.assertEqual(c.skill_next_press_at[0], 3610.0 if edit == "none" else 0.0)
 
     def test_failed_key_release_remains_tracked(self):
         controller = self._controller()

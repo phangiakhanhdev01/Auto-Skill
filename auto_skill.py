@@ -1103,6 +1103,8 @@ class SkillController:
         self._modal_depth = 0
         self.running = False
         self.skill_next_press_at = [0.0 for _ in saved_skills]
+        self.cooldown_configs = [None for _ in saved_skills]
+        self.last_dispatch_at = -math.inf
         self.cooldown_values = [0.0 for _ in saved_skills]
         self.pending_skill_slots = []
         self.held_skill_keys = {}
@@ -3342,6 +3344,7 @@ class SkillController:
         self.cooldowns.append(tk.StringVar(value="0"))
         self.skill_modes.append(tk.StringVar(value=self._tr("Bấm")))
         self.skill_next_press_at.append(0.0)
+        self.cooldown_configs.append(None)
         self.cooldown_values.append(0.0)
         self._refresh_skill_rows()
         index = len(self.enabled) - 1
@@ -3370,6 +3373,7 @@ class SkillController:
             self.cooldowns,
             self.skill_modes,
             self.skill_next_press_at,
+            self.cooldown_configs,
             self.cooldown_values,
         ):
             values.pop(index)
@@ -3580,6 +3584,7 @@ class SkillController:
             self.skill_modes[index].set(self._tr(skill["mode"]))
 
         self.skill_next_press_at = [0.0 for _ in skills]
+        self.cooldown_configs = [None for _ in skills]
         self.cooldown_values = [0.0 for _ in skills]
         self.pending_skill_slots.clear()
         self.held_skill_keys.clear()
@@ -4397,6 +4402,17 @@ class SkillController:
                 return
             cooldown_values[index] = cooldown
 
+        # Pause/resume keeps deadlines, but a replacement skill must not inherit one.
+        for index in enabled_slots:
+            config = (
+                self._canonical_text(self.skill_keys[index].get()),
+                self._canonical_text(self.skill_modes[index].get()),
+                cooldown_values[index] or interval_ms / 1000,
+            )
+            if config != self.cooldown_configs[index]:
+                self.skill_next_press_at[index] = 0.0
+            self.cooldown_configs[index] = config
+
         self.running = True
         self._set_run_configuration_locked(True)
         self.interval_ms = interval_ms
@@ -4548,7 +4564,7 @@ class SkillController:
             waiting_slots = [slot for slot in active_slots if slot not in self.dispatch_batch_slots]
             if waiting_slots:
                 remaining = min(self.skill_next_press_at[slot] - now for slot in waiting_slots)
-                delay_ms = max(1, math.ceil(max(0, remaining) * 1000))
+                delay_ms = max(1, math.ceil(max(self._key_gap_remaining(now), remaining) * 1000))
             else:
                 delay_ms = self.interval_ms
             if (
@@ -4607,6 +4623,13 @@ class SkillController:
                         self.root.after_cancel(self.after_id)
                         self.after_id = self.root.after(250, self._tick)
                 return
+            # An early callback or a fresh batch must obey the same global gap.
+            gap = self._key_gap_remaining(time.monotonic())
+            if gap > 0:
+                self.dispatch_after_id = self.root.after(
+                    math.ceil(gap * 1000), self._dispatch_next_skill
+                )
+                return
             self._set_runtime_state("running")
             slot = self.pending_skill_slots.pop(0)
             if not self.enabled[slot].get():
@@ -4630,11 +4653,13 @@ class SkillController:
                     release_key(key)
                     self.held_skill_keys.pop(slot, None)
             except (OSError, ValueError) as error:
+                if slot in self.held_skill_keys:
+                    self.last_dispatch_at = time.monotonic()
                 self.stop()
                 self._showerror("Không gửi được phím", str(error), parent=self.root)
                 return
 
-            now = time.monotonic()
+            now = self.last_dispatch_at = time.monotonic()
             if hold:
                 self.held_skill_keys[slot] = key
                 self.skill_next_press_at[slot] = math.inf
@@ -4665,6 +4690,9 @@ class SkillController:
 
         self._finish_dispatch_batch(time.monotonic())
 
+    def _key_gap_remaining(self, now):
+        return max(0.0, self.last_dispatch_at + self.key_gap_ms / 1000 - now)
+
     def _finish_dispatch_batch(self, now):
         self._reset_dispatch_batch()
         if self.after_id is None:
@@ -4678,7 +4706,7 @@ class SkillController:
             ),
             default=self.interval_ms / 1000,
         )
-        delay_ms = max(1, math.ceil(max(0, remaining) * 1000))
+        delay_ms = max(1, math.ceil(max(self._key_gap_remaining(now), remaining) * 1000))
         if self.held_skill_keys:
             delay_ms = min(delay_ms, 100)
         self.root.after_cancel(self.after_id)
