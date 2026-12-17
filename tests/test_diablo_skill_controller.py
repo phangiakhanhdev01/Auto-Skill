@@ -1,0 +1,1625 @@
+import copy
+import json
+import os
+import queue
+import tempfile
+import threading
+import time
+import tkinter as tk
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import diablo_skill_controller as app
+
+
+class PureLogicTests(unittest.TestCase):
+    def test_skill_configs_validate_saved_values(self):
+        configs = app.SkillController._load_skill_configs(
+            {
+                "skills": [
+                    {"key": "F1", "enabled": False, "cooldown": "1,5", "mode": "Giữ"},
+                    {"key": "invalid", "enabled": "no", "cooldown": "nan", "mode": "unknown"},
+                    None,
+                ]
+            }
+        )
+
+        self.assertEqual(len(configs), 2)
+        self.assertEqual(configs[0], {
+            "enabled": False,
+            "group": app.KEY_TO_GROUP["F1"],
+            "key": "F1",
+            "cooldown": "1.5",
+            "mode": "Giữ",
+        })
+        self.assertEqual(configs[1]["key"], "1")
+        self.assertEqual(configs[1]["cooldown"], "0")
+        self.assertEqual(configs[1]["mode"], "Bấm")
+
+    def test_legacy_settings_are_migrated_and_bounded(self):
+        configs = app.SkillController._load_skill_configs(
+            {
+                "enabled": [False, True],
+                "skill_keys": ["invalid", "F2"],
+                "cooldowns": ["-1", "3601"],
+            }
+        )
+
+        self.assertEqual(len(configs), app.DEFAULT_SKILL_COUNT)
+        self.assertEqual(configs[0]["key"], "0")
+        self.assertFalse(configs[0]["enabled"])
+        self.assertEqual(configs[0]["cooldown"], "0")
+        self.assertEqual(configs[1]["key"], "F2")
+        self.assertEqual(configs[1]["cooldown"], "0")
+
+    def test_skill_config_count_is_limited_to_available_bindings(self):
+        configs = app.SkillController._load_skill_configs(
+            {"skills": [{"key": "1"}] * (len(app.KEY_BINDINGS) + 20)}
+        )
+
+        self.assertEqual(len(configs), len(app.KEY_BINDINGS))
+
+    def test_profile_signature_normalizes_numbers_and_defaults(self):
+        first = {"skills": [{"key": "1", "cooldown": "1.0"}], "interval": "1000"}
+        second = {"skills": [{"key": "1", "cooldown": "1"}], "interval": 1000, "key_gap": "80"}
+
+        self.assertEqual(
+            app.SkillController._profile_signature(first),
+            app.SkillController._profile_signature(second),
+        )
+
+    def test_settings_loader_handles_missing_invalid_and_non_object_json(self):
+        controller = object.__new__(app.SkillController)
+        with tempfile.TemporaryDirectory() as directory:
+            controller.settings_path = Path(directory) / "settings.json"
+            self.assertEqual(controller._load_settings(), {})
+            controller.settings_path.write_text("not json", encoding="utf-8")
+            self.assertEqual(controller._load_settings(), {})
+            controller.settings_path.write_text("[]", encoding="utf-8")
+            self.assertEqual(controller._load_settings(), {})
+            controller.settings_path.write_text('{"language": "en"}', encoding="utf-8")
+            self.assertEqual(controller._load_settings(), {"language": "en"})
+
+    def test_profile_loader_filters_invalid_records(self):
+        controller = object.__new__(app.SkillController)
+        with tempfile.TemporaryDirectory() as directory:
+            controller.profiles_path = Path(directory) / "profiles.json"
+            self.assertEqual(controller._load_profiles(), {})
+            controller.profiles_path.write_text("{bad", encoding="utf-8")
+            self.assertEqual(controller._load_profiles(), {})
+            controller.profiles_path.write_text(
+                json.dumps({"profiles": {"  Good  ": {"skills": []}, "": {}, "Bad": "profile"}}),
+                encoding="utf-8",
+            )
+            self.assertEqual(controller._load_profiles(), {"Good": {"skills": []}})
+
+    def test_legacy_non_list_values_fall_back_to_defaults(self):
+        self.assertEqual(
+            app.SkillController._load_skill_configs(
+                {"enabled": None, "skill_keys": {"0": "2"}, "cooldowns": 3}
+            ),
+            app.SkillController._load_skill_configs({}),
+        )
+
+    def test_profile_save_preserves_unreadable_or_corrupt_source(self):
+        controller = object.__new__(app.SkillController)
+        controller.active_profile_name = "Default"
+        controller.profiles = {"Default": {}}
+        controller._set_status = lambda *args, **kwargs: None
+        with tempfile.TemporaryDirectory() as directory:
+            controller.profiles_path = Path(directory) / "profiles.json"
+            for payload in (b"{", bytes([255]), b"[]", b'{"profiles": []}'):
+                with self.subTest(payload=payload):
+                    controller.profiles_path.write_bytes(payload)
+                    self.assertEqual(controller._load_profiles(), {})
+                    self.assertFalse(controller._save_profiles())
+                    self.assertEqual(controller.profiles_path.read_bytes(), payload)
+            payload = b'{"profiles": {"Good": {}}}'
+            controller.profiles_path.write_bytes(payload)
+            with patch.object(Path, "read_bytes", side_effect=PermissionError("locked")):
+                self.assertEqual(controller._load_profiles(), {})
+            self.assertFalse(controller._save_profiles())
+            self.assertEqual(controller.profiles_path.read_bytes(), payload)
+            controller.profiles_path.unlink()
+            self.assertEqual(controller._load_profiles(), {})
+            self.assertTrue(controller._save_profiles())
+
+    def test_profile_save_refuses_stale_snapshot_after_another_instance_saves(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "profiles.json"
+            path.write_text('{"profiles": {"Old": {}}}', encoding="utf-8")
+            first, second = (object.__new__(app.SkillController) for _ in range(2))
+            for controller in (first, second):
+                controller.profiles_path = path
+                controller.active_profile_name = "Old"
+                controller._set_status = Mock()
+                controller.profiles = controller._load_profiles()
+            second.profiles["New"] = {}
+            self.assertTrue(second._save_profiles())
+            updated = path.read_bytes()
+            first.profiles["Old"]["key_gap"] = "100"
+            self.assertFalse(first._save_profiles())
+            self.assertEqual(path.read_bytes(), updated)
+            first._set_status.assert_called_once()
+
+    def test_profile_save_serializes_two_instances_during_atomic_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "profiles.json"
+            first, second = (object.__new__(app.SkillController) for _ in range(2))
+            for controller in (first, second):
+                controller.profiles_path = path
+                controller.active_profile_name = "New"
+                controller._set_status = Mock()
+                controller.profiles = controller._load_profiles()
+            first.profiles["New"] = {}
+            second.profiles["Other"] = {}
+            write = app._write_json_atomically
+
+            def interleave(path, data):
+                with patch.object(app, "_write_json_atomically", write):
+                    self.assertFalse(second._save_profiles())
+                    return write(path, data)
+
+            with patch.object(app, "_write_json_atomically", side_effect=interleave):
+                self.assertTrue(first._save_profiles())
+            self.assertEqual(first._load_profiles(), {"New": {}})
+
+    def test_profile_signature_handles_overflowed_json_exponents(self):
+        profile = json.loads('{"interval": 1e999, "key_gap": -1e999}')
+        signature = app.SkillController._profile_signature(profile)
+        self.assertEqual(signature, app.SkillController._profile_signature(
+            {"interval": "inf", "key_gap": "-inf"}
+        ))
+
+    def test_saved_choice_rejects_unknown_values(self):
+        self.assertEqual(
+            app.SkillController._saved_choice({"language": "xx"}, "language", "vi", ("vi", "en")),
+            "vi",
+        )
+
+    def test_translation_round_trips_and_formats_templates(self):
+        controller = object.__new__(app.SkillController)
+        controller.language = "en"
+
+        self.assertEqual(controller._tr("CẤU HÌNH"), "PROFILE")
+        self.assertEqual(controller._tr("Đã lưu profile: {name}", name="Raid"), "Saved profile: Raid")
+        self.assertEqual(controller._tr("Profile 'Raid' đã tồn tại."), "Profile 'Raid' already exists.")
+
+        controller.language = "vi"
+        self.assertEqual(controller._tr("PROFILE"), "CẤU HÌNH")
+        self.assertEqual(controller._tr("Saved profile: {name}", name="Raid"), "Đã lưu profile: Raid")
+
+    def test_hotkey_formatting_uses_canonical_modifiers(self):
+        self.assertEqual(app.SkillController._format_hotkey(("Ctrl+Alt", "F6")), "Ctrl+Alt+F6")
+        self.assertEqual(app.SkillController._format_hotkey(("Không", "F7")), "F7")
+
+
+class AtomicJsonTests(unittest.TestCase):
+    def test_atomic_write_replaces_existing_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.json"
+            path.write_text('{"old": true}', encoding="utf-8")
+
+            app._write_json_atomically(path, {"new": True})
+
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"new": True})
+            self.assertEqual(list(Path(directory).glob("*.tmp")), [])
+
+    def test_atomic_write_failure_preserves_existing_file_and_cleans_temp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "profiles.json"
+            original = '{"profiles": {"kept": true}}'
+            path.write_text(original, encoding="utf-8")
+
+            with patch.object(app.os, "fsync", side_effect=OSError("disk full")):  # noqa: SIM117
+                with self.assertRaises(OSError):
+                    app._write_json_atomically(path, {"profiles": {"lost": True}})
+
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+            self.assertEqual(list(Path(directory).glob("*.tmp")), [])
+
+
+class Win32BoundaryTests(unittest.TestCase):
+    def test_key_input_builds_keyboard_and_mouse_events(self):
+        keyboard = app._key_input("A")
+        mouse = app._key_input("Chuột X1")
+
+        self.assertEqual(keyboard.type, app.INPUT_KEYBOARD)
+        self.assertEqual(keyboard.union.ki.wVk, app.KEY_BINDINGS["A"][1])
+        self.assertEqual(mouse.type, app.INPUT_MOUSE)
+        self.assertEqual(mouse.union.mi.dwFlags, app.MOUSEEVENTF_XDOWN)
+        self.assertEqual(mouse.union.mi.mouseData, app.XBUTTON1)
+        self.assertEqual(app._key_input("A", key_up=True).union.ki.dwFlags, app.KEYEVENTF_KEYUP)
+
+    def test_key_input_rejects_unknown_key(self):
+        with self.assertRaisesRegex(ValueError, "Không nhận diện được phím"):
+            app._key_input("not a key")
+
+    def test_send_input_success_and_blocked_input(self):
+        event = app._key_input("A")
+        with patch.object(app.user32, "SendInput", return_value=1) as send_input:
+            app._send_input_event(event, "failure")
+        send_input.assert_called_once()
+
+        with patch.object(app.user32, "SendInput", return_value=0), patch.object(app.ctypes, "get_last_error", return_value=0):  # noqa: SIM117
+            with self.assertRaisesRegex(OSError, "blocked"):
+                app._send_input_event(event, "blocked")
+
+    def test_send_input_uses_windows_error_code(self):
+        event = app._key_input("A")
+        with patch.object(app.user32, "SendInput", return_value=0), patch.object(app.ctypes, "get_last_error", return_value=5), patch.object(app.ctypes, "WinError", side_effect=OSError("access denied")):  # noqa: SIM117
+            with self.assertRaisesRegex(OSError, "access denied"):
+                app._send_input_event(event, "fallback")
+
+    def test_foreground_process_lookup_handles_success_and_failure(self):
+        def set_process_id(_window, pointer):
+            pointer._obj.value = 123
+            return 1
+
+        def set_image_path(_process, _flags, buffer, _length):
+            buffer.value = r"C:\Games\Diablo III64.exe"
+            return 1
+
+        with patch.object(app.user32, "GetForegroundWindow", return_value=1), \
+             patch.object(app.user32, "GetWindowThreadProcessId", side_effect=set_process_id), \
+             patch.object(app.kernel32, "OpenProcess", return_value=42), \
+             patch.object(app.kernel32, "QueryFullProcessImageNameW", side_effect=set_image_path), \
+             patch.object(app.kernel32, "CloseHandle") as close_handle:
+            self.assertEqual(app.foreground_process_name(), "diablo iii64.exe")
+        close_handle.assert_called_once_with(42)
+
+        with patch.object(app.user32, "GetForegroundWindow", return_value=0):
+            self.assertEqual(app.foreground_process_name(), "")
+
+
+class ControllerTestCase(unittest.TestCase):
+    def setUp(self):
+        self.app_data = tempfile.TemporaryDirectory()
+        self.addCleanup(self.app_data.cleanup)
+        self.environment_patch = patch.dict(os.environ, {"APPDATA": self.app_data.name})
+        self.environment_patch.start()
+        self.addCleanup(self.environment_patch.stop)
+        self.worker_patch = patch.object(app.SkillController, "_hotkey_worker", lambda _self, _specs: None)
+        self.worker_patch.start()
+        self.addCleanup(self.worker_patch.stop)
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk is unavailable: {error}")
+        self.addCleanup(self._destroy_root)
+        self.controller = app.SkillController(self.root)
+        self.root.update()
+
+    def test_profile_toolbar_keeps_save_and_localizes_secondary_actions(self):
+        controller = self.controller
+        self.assertTrue(controller.profile_combo.winfo_ismapped())
+        self.assertTrue(controller.save_profile_button.winfo_ismapped())
+        self.assertEqual(controller.profile_menu_button.cget("text"), "Tùy chọn")
+        self.assertEqual(str(controller.profile_menu_button.cget("takefocus")), "1")
+
+        menu = controller.profile_menu
+        def labels():
+            return [
+                menu.entrycget(index, "label")
+                for index in range(menu.index("end") + 1)
+                if menu.type(index) == "command"
+            ]
+
+        self.assertEqual(labels(), ["Tạo hồ sơ", "Đổi tên", "Lưu thành", "Xóa hồ sơ"])
+        controller.toggle_language()
+        self.assertEqual(controller.profile_menu_button.cget("text"), "Options")
+        self.assertEqual(labels(), ["New profile", "Rename", "Save as", "Delete profile"])
+        controller._set_run_configuration_locked(True)
+        self.assertTrue(controller.profile_menu_button.instate(("disabled",)))
+        controller._set_run_configuration_locked(False)
+        self.assertFalse(controller.profile_menu_button.instate(("disabled",)))
+
+    def test_profile_draft_marker_follows_changes_persistence_and_language(self):
+        controller = self.controller
+
+        def marker():
+            self.root.update_idletasks()
+            label = getattr(controller, "profile_draft_label", None)
+            return label.cget("text") if label and label.winfo_ismapped() else ""
+
+        self.assertEqual(marker(), "")
+        controller.interval.set("01000")
+        controller.cooldowns[0].set("0,0")
+        self.assertEqual(marker(), "")
+        controller.key_gap.set("90")
+        self.assertEqual(marker(), "Chưa lưu")
+        controller.toggle_language()
+        self.assertEqual(marker(), "Unsaved")
+        controller.key_gap.set("80")
+        self.assertEqual(marker(), "")
+        controller.cooldowns[0].set("")
+        self.assertEqual(marker(), "Unsaved")
+        controller.cooldowns[0].set("0")
+        self.assertEqual(marker(), "")
+        controller.enabled[0].set(not controller.enabled[0].get())
+        self.assertEqual(marker(), "Unsaved")
+        with patch.object(controller, "_save_profiles", return_value=False):
+            self.assertFalse(controller.save_selected_profile())
+        self.assertEqual(marker(), "Unsaved")
+        self.assertTrue(controller.save_selected_profile())
+        self.assertEqual(marker(), "")
+
+    def test_profile_draft_marker_follows_rebuilt_skill_rows(self):
+        controller = self.controller
+        self.assertTrue(controller.add_skill())
+        self.root.update_idletasks()
+        label = getattr(controller, "profile_draft_label", None)
+        self.assertTrue(label and label.winfo_ismapped())
+        self.assertTrue(controller.save_selected_profile())
+        self.root.update_idletasks()
+        self.assertFalse(label.winfo_ismapped())
+        controller.cooldowns[-1].set("1.25")
+        self.root.update_idletasks()
+        self.assertTrue(label.winfo_ismapped())
+        name = controller.active_profile_name
+        controller._apply_profile_data(name, controller.profiles[name])
+        self.root.update_idletasks()
+        self.assertFalse(label.winfo_ismapped())
+
+    def test_timing_labels_show_default_rule_and_each_unit_at_minimum_width(self):
+        controller = self.controller
+        self.root.geometry("480x660")
+        self.root.update_idletasks()
+
+        def verify(repeat_text, gap_text, cooldown_text):
+            labels = [
+                widget for widget in controller._walk_widgets(self.root)
+                if isinstance(widget, tk.Label)
+            ]
+            repeat = next((label for label in labels if label.cget("text") == repeat_text), None)
+            gap = next((label for label in labels if label.cget("text") == gap_text), None)
+            self.assertIsNotNone(repeat, repeat_text)
+            self.assertIsNotNone(gap, gap_text)
+            self.assertEqual(controller.skill_header_labels[-1].cget("text"), cooldown_text)
+            self.assertEqual(
+                [label.grid_info()["row"] for label in labels
+                 if label.master is repeat.master and label.cget("text") == "ms"],
+                [0, 1],
+            )
+            right_edge = self.root.winfo_rootx() + self.root.winfo_width()
+            for label in (repeat, gap):
+                self.assertGreaterEqual(label.winfo_width(), label.winfo_reqwidth())
+                self.assertLessEqual(label.winfo_rootx() + label.winfo_width(), right_edge)
+
+        verify("Nhịp lặp khi hồi chiêu = 0", "Khoảng cách giữa phím", "HỒI CHIÊU (s)")
+        controller.toggle_language()
+        self.root.update_idletasks()
+        verify("Repeat when cooldown = 0", "Gap between key presses", "COOLDOWN (s)")
+
+    def test_running_clears_stale_waiting_feedback_but_preserves_other_messages(self):
+        c = self.controller
+        c._set_runtime_state("waiting")
+        wait_message = next(
+            source for source, english in app.ENGLISH_TEXT.items()
+            if english == "Waiting for game · Bring Diablo III to the foreground"
+        )
+        c._set_status(wait_message)
+        c._set_runtime_state("running")
+        self.assertEqual(c.status.get(), "")
+
+        c._set_runtime_state("waiting")
+        c._set_status("Settings saved")
+        c._set_runtime_state("running")
+        self.assertEqual(c.status.get(), "Settings saved")
+
+    def test_language_save_ignores_hotkey_drafts_until_applied_event(self):
+        controller = self.controller
+        controller.toggle_key.set("F8")
+        controller.toggle_language()
+        settings = json.loads(controller.settings_path.read_text(encoding="utf-8"))
+        self.assertEqual(settings["toggle_key"], "F6")
+        specs = controller._current_hotkey_specs()
+        controller.hotkey_events.put(("applied", specs, list(specs)))
+        with patch.object(controller, "_showinfo"):
+            controller._poll_hotkeys()
+        settings = json.loads(controller.settings_path.read_text(encoding="utf-8"))
+        self.assertEqual(settings["toggle_key"], "F8")
+
+    def test_settings_save_preserves_invalid_utf8(self):
+        controller = self.controller
+        controller.settings_path.parent.mkdir(parents=True, exist_ok=True)
+        controller.settings_path.write_bytes(bytes([255]))
+        self.assertEqual(controller._load_settings(), {})
+        self.assertFalse(controller._save_settings())
+        self.assertEqual(controller.settings_path.read_bytes(), bytes([255]))
+
+    def test_startup_falls_back_for_unhashable_active_profile(self):
+        controller = self.controller
+        controller.settings_path.parent.mkdir(parents=True, exist_ok=True)
+        controller.settings_path.write_text('{"active_profile": []}', encoding="utf-8")
+        controller.profiles_path.write_text('{"profiles": {"Arena": {}}}', encoding="utf-8")
+        window = tk.Toplevel(self.root)
+        self.addCleanup(window.destroy)
+        loaded = app.SkillController(window)
+        self.assertEqual(loaded.active_profile_name, "Arena")
+
+    def test_startup_surfaces_profiles_read_warning_in_english(self):
+        controller = self.controller
+        controller.settings_path.parent.mkdir(parents=True, exist_ok=True)
+        controller.settings_path.write_text('{"language": "en"}', encoding="utf-8")
+        controller.profiles_path.write_bytes(bytes([255]))
+        window = tk.Toplevel(self.root)
+        self.addCleanup(window.destroy)
+        loaded = app.SkillController(window)
+        self.assertIn("Could not read", loaded.status.get())
+
+    def test_rollback_preserves_external_profile_change_and_reports_conflict(self):
+        controller = self.controller
+        controller.language = "en"
+        original_name = controller.active_profile_name
+        controller.interval.set("500")
+        external = b'{"profiles": {"New": {}}}'
+
+        def fail_settings():
+            controller.profiles_path.write_bytes(external)
+            controller._set_status("Settings error")
+            return False
+
+        with patch.object(controller, "_save_settings", side_effect=fail_settings) as save_settings:
+            self.assertFalse(controller._persist_profile(original_name))
+        save_settings.assert_called_once()
+        self.assertEqual(controller.profiles_path.read_bytes(), external)
+        self.assertIn("Profiles changed outside", controller.status.get())
+
+    def test_switch_refuses_stale_profile_file_without_overwriting_settings(self):
+        controller = self.controller
+        controller.language = "en"
+        active = controller.active_profile_name
+        controller.profiles["Other"] = controller._profile_from_settings({})
+        self.assertTrue(controller._save_profiles())
+        self.assertTrue(controller._save_settings())
+        settings = controller.settings_path.read_bytes()
+        external = b'{"profiles": {"New": {}}}'
+        controller.profiles_path.write_bytes(external)
+        controller.profile_name.set("Other")
+        self.assertFalse(controller.load_selected_profile())
+        self.assertEqual(controller.profiles_path.read_bytes(), external)
+        self.assertEqual(controller.settings_path.read_bytes(), settings)
+        self.assertEqual(controller.active_profile_name, active)
+        self.assertIn("Profiles changed outside", controller.status.get())
+
+    def test_settings_save_refuses_external_revision_and_localizes_conflict(self):
+        controller = self.controller
+        self.assertTrue(controller._save_settings())
+        external = b'{"language": "vi", "toggle_key": "F8"}'
+        controller.settings_path.write_bytes(external)
+        controller.toggle_language()
+        self.assertEqual(controller.settings_path.read_bytes(), external)
+        self.assertIn("Settings changed outside", controller.status.get())
+
+    def test_settings_save_noops_when_exact_bytes_are_already_written(self):
+        controller = self.controller
+        for cooldown in controller.cooldowns:
+            cooldown.set("0.0")
+        self.assertTrue(controller._save_settings())
+        window = tk.Toplevel(self.root)
+        self.addCleanup(window.destroy)
+        second = app.SkillController(window)
+        controller.language = second.language = "en"
+        self.assertTrue(controller._save_settings())
+        with patch.object(app, "_write_json_atomically") as write:
+            self.assertTrue(second._save_settings())
+            write.assert_not_called()
+        second.language = "vi"
+        self.assertTrue(second._save_settings())
+        self.assertEqual(json.loads(second.settings_path.read_bytes())["language"], "vi")
+
+    def test_settings_save_locks_across_instances_during_atomic_write(self):
+        first = self.controller
+        window = tk.Toplevel(self.root)
+        self.addCleanup(window.destroy)
+        second = app.SkillController(window)
+        second.language = "en"
+        write = app._write_json_atomically
+
+        def interleave(path, data):
+            with patch.object(app, "_write_json_atomically", write):
+                self.assertFalse(second._save_settings())
+                return write(path, data)
+
+        with patch.object(app, "_write_json_atomically", side_effect=interleave):
+            self.assertTrue(first._save_settings())
+        self.assertEqual(json.loads(first.settings_path.read_bytes())["language"], "vi")
+
+    def test_profile_save_rolls_back_when_settings_snapshot_is_stale(self):
+        controller = self.controller
+        self.assertTrue(controller._save_settings())
+        name = controller.active_profile_name
+        original = copy.deepcopy(controller.profiles[name])
+        external = b'{"language": "en", "toggle_key": "F8"}'
+        controller.settings_path.write_bytes(external)
+        controller.interval.set("500")
+        self.assertFalse(controller._persist_profile(name))
+        self.assertEqual(controller.settings_path.read_bytes(), external)
+        self.assertEqual(controller.profiles[name], original)
+        self.assertEqual(json.loads(controller.profiles_path.read_bytes())["profiles"][name], original)
+
+    def _destroy_root(self):
+        try:
+            callbacks = self.root.tk.call("after", "info")
+            if isinstance(callbacks, str):
+                callbacks = (callbacks,) if callbacks else ()
+            for callback_id in callbacks:
+                self.root.after_cancel(callback_id)
+            self.root.destroy()
+        except tk.TclError:
+            pass
+
+    def _dialog_descendants(self, parent):
+        for child in parent.winfo_children():
+            yield child
+            yield from self._dialog_descendants(child)
+
+    def _respond_to_dialog(self, action, text=None):
+        def respond():
+            dialog = next(widget for widget in self.root.winfo_children() if isinstance(widget, tk.Toplevel))
+            if text is not None:
+                entry = next(widget for widget in self._dialog_descendants(dialog) if isinstance(widget, tk.Entry))
+                entry.delete(0, tk.END)
+                entry.insert(0, text)
+            button_text = app.DIALOG_BUTTON_LABELS[action][self.controller.language]
+            button = next(
+                widget
+                for widget in self._dialog_descendants(dialog)
+                if isinstance(widget, app.RoundedButton) and widget.button_text == button_text
+            )
+            button.command()
+
+        self.root.after(50, respond)
+
+    def test_language_switch_updates_choices_and_persists_without_translating_data(self):
+        self.controller.toggle_language()
+        self.root.update()
+
+        self.assertEqual(self.controller.language, "en")
+        self.assertEqual(self.controller.skill_group_combos[0]["values"][0], "Letters")
+        self.assertEqual(self.controller.skill_mode_combos[0]["values"], ("Press", "Hold"))
+        self.assertEqual(self.controller.hotkey_combos[0]["values"][0], "None")
+
+        settings = json.loads(self.controller.settings_path.read_text(encoding="utf-8"))
+        self.assertEqual(settings["language"], "en")
+        self.assertEqual(settings["skills"][0]["key"], "1")
+
+        self.controller.toggle_language()
+        self.root.update()
+        self.assertEqual(self.controller.language, "vi")
+        key = self.controller._canonical_text(self.controller.skill_keys[0].get())
+        self.assertEqual(
+            self.controller._canonical_text(self.controller.skill_groups[0].get()),
+            app.KEY_TO_GROUP[key],
+        )
+
+    def test_language_button_is_after_version_label(self):
+        version_label = next(
+            widget
+            for widget in self.controller._walk_widgets(self.root)
+            if isinstance(widget, tk.Label) and widget.cget("text").startswith("v")
+        )
+
+        self.assertGreaterEqual(
+            self.controller.language_button.winfo_rootx(),
+            version_label.winfo_rootx() + version_label.winfo_width(),
+        )
+
+    def test_profile_creation_refreshes_combo_and_persists(self):
+        self.assertTrue(self.controller.create_default_profile())
+        profile_name = self.controller.active_profile_name
+
+        self.assertIn(profile_name, self.controller.profile_combo["values"])
+        saved = json.loads(self.controller.profiles_path.read_text(encoding="utf-8"))
+        self.assertIn(profile_name, saved["profiles"])
+        self.assertEqual(saved["active"], profile_name)
+
+    def test_create_profile_can_cancel_or_discard_unsaved_changes(self):
+        active_name = self.controller.active_profile_name
+        saved_interval = self.controller.profiles[active_name]["interval"]
+        self.controller.interval.set("500")
+        self._respond_to_dialog("cancel")
+        self.assertFalse(self.controller.create_default_profile())
+        self.assertEqual(self.controller.active_profile_name, active_name)
+        self.assertEqual(self.controller.interval.get(), "500")
+
+        self._respond_to_dialog("no")
+        self.assertTrue(self.controller.create_default_profile())
+        self.assertEqual(self.controller.profiles[active_name]["interval"], saved_interval)
+        self.assertEqual(self.controller.interval.get(), "1000")
+
+    def test_create_profile_saves_unsaved_changes_when_confirmed(self):
+        active_name = self.controller.active_profile_name
+        self.controller.interval.set("500")
+        self._respond_to_dialog("yes")
+
+        self.assertTrue(self.controller.create_default_profile())
+        self.assertEqual(self.controller.profiles[active_name]["interval"], "500")
+        self.assertEqual(self.controller.interval.get(), "1000")
+
+    def test_profile_switch_cancel_and_discard_unsaved_changes(self):
+        active_name = self.controller.active_profile_name
+        target = copy.deepcopy(self.controller._profile_from_current())
+        target["interval"] = "2000"
+        self.controller.profiles["Other"] = target
+        self.controller.interval.set("500")
+        self.controller.profile_name.set("Other")
+
+        self._respond_to_dialog("cancel")
+        self.assertFalse(self.controller.load_selected_profile())
+        self.assertEqual(self.controller.active_profile_name, active_name)
+        self.assertEqual(self.controller.profile_name.get(), active_name)
+        self.assertEqual(self.controller.interval.get(), "500")
+
+        self.controller.profile_name.set("Other")
+        self._respond_to_dialog("no")
+        self.assertTrue(self.controller.load_selected_profile())
+        self.assertEqual(self.controller.active_profile_name, "Other")
+        self.assertEqual(self.controller.interval.get(), "2000")
+
+    def test_profile_switch_saves_current_changes_when_confirmed(self):
+        active_name = self.controller.active_profile_name
+        target = copy.deepcopy(self.controller._profile_from_current())
+        target["interval"] = "2000"
+        self.controller.profiles["Other"] = target
+        self.controller.interval.set("500")
+        self.controller.profile_name.set("Other")
+
+        with patch.object(self.controller, "_askyesnocancel", return_value=True):
+            self.assertTrue(self.controller.load_selected_profile())
+
+        self.assertEqual(self.controller.profiles[active_name]["interval"], "500")
+        self.assertEqual(self.controller.interval.get(), "2000")
+
+    def test_rename_discards_unsaved_changes_only_after_confirmation(self):
+        old_name = self.controller.active_profile_name
+        self.controller.interval.set("500")
+        with patch.object(self.controller, "_askstring", return_value="Renamed"), patch.object(
+            self.controller, "_askyesnocancel", return_value=False
+        ):
+            self.assertTrue(self.controller.rename_active_profile())
+
+        self.assertNotIn(old_name, self.controller.profiles)
+        self.assertEqual(self.controller.profiles["Renamed"]["interval"], "1000")
+        self.assertEqual(self.controller.interval.get(), "1000")
+
+    def test_save_as_overwrite_can_be_declined(self):
+        self.controller.profiles["Existing"] = copy.deepcopy(self.controller._profile_from_current())
+        original = copy.deepcopy(self.controller.profiles["Existing"])
+        with patch.object(self.controller, "_askstring", return_value="Existing"), patch.object(
+            self.controller, "_askyesno", return_value=False
+        ):
+            self.assertFalse(self.controller.save_profile_as())
+        self.assertEqual(self.controller.profiles["Existing"], original)
+
+    def test_save_as_cancel_invalid_name_and_confirmed_overwrite(self):
+        with patch.object(self.controller, "_askstring", return_value=None):
+            self.assertFalse(self.controller.save_profile_as())
+        with patch.object(self.controller, "_askstring", return_value=""), patch.object(
+            self.controller, "_showerror"
+        ) as showerror:
+            self.assertFalse(self.controller.save_profile_as())
+        showerror.assert_called_once()
+
+        self.controller.profiles["Existing"] = copy.deepcopy(self.controller._profile_from_current())
+        with patch.object(self.controller, "_askstring", return_value="Existing"), patch.object(
+            self.controller, "_askyesno", return_value=True
+        ):
+            self.assertTrue(self.controller.save_profile_as())
+        self.assertEqual(self.controller.active_profile_name, "Existing")
+
+    def test_profile_save_failure_rolls_back_memory(self):
+        name = self.controller.active_profile_name
+        original = copy.deepcopy(self.controller.profiles[name])
+        self.controller.interval.set("500")
+
+        with patch.object(app, "_write_json_atomically", side_effect=OSError("disk full")):
+            self.assertFalse(self.controller._persist_profile(name))
+
+        self.assertEqual(self.controller.profiles[name], original)
+        self.assertEqual(self.controller.active_profile_name, name)
+        self.assertTrue(self.controller._profile_has_unsaved_changes())
+
+    def test_add_remove_skill_persists_and_respects_running_state(self):
+        self.assertEqual(len(self.controller.enabled), app.DEFAULT_SKILL_COUNT)
+        self.assertTrue(self.controller.add_skill())
+        self.assertEqual(len(self.controller.enabled), app.DEFAULT_SKILL_COUNT + 1)
+        saved = json.loads(self.controller.settings_path.read_text(encoding="utf-8"))
+        self.assertEqual(len(saved["skills"]), app.DEFAULT_SKILL_COUNT + 1)
+        self.assertTrue(self.controller.remove_skill(len(self.controller.enabled) - 1))
+        self.assertEqual(len(self.controller.enabled), app.DEFAULT_SKILL_COUNT)
+        self.controller.running = True
+        self.assertFalse(self.controller.add_skill())
+        self.assertFalse(self.controller.remove_skill(len(self.controller.enabled) - 1))
+
+    def test_row_remove_targets_middle_skill_and_preserves_aligned_data(self):
+        controller = self.controller
+        controller.language = "en"
+        controller._apply_language()
+        arrays = (
+            controller.enabled, controller.skill_groups, controller.skill_keys,
+            controller.cooldowns, controller.skill_modes, controller.skill_next_press_at,
+            controller.cooldown_values,
+        )
+        controller.cooldowns[1].set("20")
+        controller.skill_next_press_at[:] = range(len(controller.enabled))
+        controller.cooldown_values[:] = [10 + index for index in range(len(controller.enabled))]
+        expected = [values[:1] + values[2:] for values in arrays]
+        button = controller.remove_skill_buttons[1]
+        self.assertEqual(button.cget("text"), "Remove 2")
+        button.invoke()
+        for values, remaining in zip(arrays, expected):
+            self.assertEqual(values, remaining)
+        persisted = json.loads(controller.settings_path.read_bytes())
+        self.assertEqual(persisted["skill_keys"], [value.get() for value in expected[2]])
+        controller._set_run_configuration_locked(True)
+        self.assertTrue(all(button.cget("state") == tk.DISABLED for button in controller.remove_skill_buttons))
+        controller._set_run_configuration_locked(False)
+        while len(controller.enabled) > 1:
+            controller.remove_skill_buttons[0].invoke()
+        self.assertEqual(controller.remove_skill_buttons[0].cget("state"), tk.DISABLED)
+
+    def test_skill_wheel_stays_local_and_offscreen_focus_is_revealed(self):
+        controller = self.controller
+        with patch.object(controller, "_save_settings", return_value=True):
+            for _ in range(14):
+                self.assertTrue(controller.add_skill())
+        self.root.update()
+        canvas = controller.skill_canvas
+        canvas.yview_moveto(0)
+        self.assertLess(canvas.yview()[1], 1)
+        canvas.event_generate("<MouseWheel>", delta=-120)
+        self.root.update()
+        self.assertGreater(canvas.yview()[0], 0)
+        canvas.yview_moveto(0)
+        controller.skill_key_combos[0].event_generate("<MouseWheel>", delta=-120)
+        controller.hotkey_combos[0].event_generate("<MouseWheel>", delta=-120)
+        self.root.update()
+        self.assertEqual(canvas.yview()[0], 0)
+        last = len(controller.enabled) - 1
+        controller.skill_key_combos[last].event_generate("<FocusIn>")
+        self.root.update()
+        self.assertGreater(canvas.yview()[0], 0)
+        _x, top, _width, height = controller.skill_rows_frame.grid_bbox(0, last, 5, last)
+        self.assertLessEqual(canvas.canvasy(0), top)
+        self.assertGreaterEqual(canvas.canvasy(canvas.winfo_height()), top + height)
+
+    def test_group_change_preserves_canonical_binding_across_locales(self):
+        self.controller.toggle_language()
+        self.controller.skill_groups[0].set(self.controller._tr("Chuột"))
+        self.controller._skill_group_changed(0)
+        key = self.controller._canonical_text(self.controller.skill_keys[0].get())
+        self.assertEqual(key, "Chuột trái")
+        self.assertEqual(self.controller._profile_from_current()["skills"][0]["group"], app.KEY_TO_GROUP[key])
+        self.controller.toggle_language()
+        self.assertEqual(self.controller._canonical_text(self.controller.skill_keys[0].get()), key)
+
+    def test_profile_selection_is_blocked_while_running(self):
+        self.controller.profiles["Other"] = self.controller._profile_from_current()
+        self.controller.running = True
+        self.controller.profile_name.set("Other")
+        self.assertEqual(self.controller._profile_selection_changed(), "break")
+        self.assertEqual(self.controller.profile_name.get(), self.controller.active_profile_name)
+
+    def test_rename_rejects_duplicate_profile_name(self):
+        self.controller.profiles["Existing"] = copy.deepcopy(self.controller._profile_from_current())
+        with patch.object(self.controller, "_askstring", return_value="Existing"), patch.object(self.controller, "_showerror") as showerror:
+            self.assertFalse(self.controller.rename_active_profile())
+        showerror.assert_called_once()
+        self.assertIn(self.controller.active_profile_name, self.controller.profiles)
+
+    def test_rename_cancel_and_persistence_failure_restore_old_name(self):
+        old_name = self.controller.active_profile_name
+        with patch.object(self.controller, "_askstring", return_value=None):
+            self.assertFalse(self.controller.rename_active_profile())
+
+        with patch.object(self.controller, "_askstring", return_value="Renamed"), patch.object(
+            self.controller, "_save_profiles", side_effect=[False, True]
+        ), patch.object(self.controller, "_save_settings", return_value=True):
+            self.assertFalse(self.controller.rename_active_profile())
+        self.assertEqual(self.controller.active_profile_name, old_name)
+        self.assertIn(old_name, self.controller.profiles)
+        self.assertNotIn("Renamed", self.controller.profiles)
+
+    def test_load_missing_profile_and_save_current_before_switch(self):
+        with patch.object(self.controller, "_showerror") as showerror:
+            self.controller.profile_name.set("Missing")
+            self.assertFalse(self.controller.load_selected_profile())
+        showerror.assert_called_once()
+
+        active_name = self.controller.active_profile_name
+        target = copy.deepcopy(self.controller._profile_from_current())
+        target["interval"] = "2000"
+        self.controller.profiles["Other"] = target
+        self.controller.interval.set("500")
+        self.controller.profile_name.set("Other")
+        with patch.object(self.controller, "_askyesnocancel", return_value=True):
+            self.assertTrue(self.controller.load_selected_profile())
+        self.assertEqual(self.controller.profiles[active_name]["interval"], "500")
+        self.assertEqual(self.controller.interval.get(), "2000")
+
+    def test_delete_last_profile_is_rejected(self):
+        self.controller.profile_name.set(self.controller.active_profile_name)
+        with patch.object(self.controller, "_showerror") as showerror:
+            self.assertFalse(self.controller.delete_selected_profile())
+        showerror.assert_called_once()
+
+    def test_delete_write_failure_restores_profile(self):
+        self.controller.profiles["Other"] = copy.deepcopy(self.controller._profile_from_current())
+        self.controller.profile_name.set("Other")
+        before = copy.deepcopy(self.controller.profiles)
+        with patch.object(self.controller, "_askyesno", return_value=True), patch.object(self.controller, "_save_profiles", return_value=False):
+            self.assertFalse(self.controller.delete_selected_profile())
+        self.assertEqual(self.controller.profiles, before)
+        self.assertEqual(self.controller.profile_name.get(), self.controller.active_profile_name)
+
+    def test_delete_active_discards_unsaved_changes_and_loads_replacement(self):
+        active_name = self.controller.active_profile_name
+        replacement = copy.deepcopy(self.controller._profile_from_current())
+        replacement["interval"] = "2000"
+        self.controller.profiles["Replacement"] = replacement
+        self.controller.interval.set("500")
+        with patch.object(self.controller, "_askyesno", return_value=True), patch.object(
+            self.controller, "_askyesnocancel", return_value=False
+        ):
+            self.assertTrue(self.controller.delete_selected_profile())
+        self.assertNotIn(active_name, self.controller.profiles)
+        self.assertEqual(self.controller.active_profile_name, "Replacement")
+        self.assertEqual(self.controller.interval.get(), "2000")
+
+    def test_auto_configure_success_and_capacity_failure(self):
+        with patch.object(self.controller, "_showinfo") as showinfo:
+            self.assertTrue(self.controller.auto_configure())
+        showinfo.assert_called_once()
+        self.assertGreaterEqual(int(self.controller.interval.get()), 100)
+
+        for cooldown in self.controller.cooldowns:
+            cooldown.set("0.1")
+        with patch.object(self.controller, "_showerror") as showerror:
+            self.assertFalse(self.controller.auto_configure())
+        showerror.assert_called_once()
+
+    def test_auto_configure_rejects_no_skills_duplicates_and_bad_delay(self):
+        with patch.object(self.controller, "_showerror") as showerror:
+            for slot in self.controller.enabled:
+                slot.set(False)
+            self.assertFalse(self.controller.auto_configure())
+            showerror.assert_called_once()
+
+        for slot in self.controller.enabled:
+            slot.set(True)
+        self.controller.skill_keys[1].set(self.controller.skill_keys[0].get())
+        with patch.object(self.controller, "_showerror") as showerror:
+            self.assertFalse(self.controller.auto_configure())
+            showerror.assert_called_once()
+
+        self.controller.skill_keys[1].set("2")
+        self.controller.key_gap.set("bad")
+        with patch.object(self.controller, "_showerror") as showerror:
+            self.assertFalse(self.controller.auto_configure())
+            showerror.assert_called_once()
+
+    def test_auto_configure_all_individual_cooldowns(self):
+        for cooldown in self.controller.cooldowns:
+            cooldown.set("10")
+        with patch.object(self.controller, "_showinfo") as showinfo:
+            self.assertTrue(self.controller.auto_configure())
+        showinfo.assert_called_once()
+        self.assertIn("Tải ước tính", self.controller.status.get())
+
+    def test_auto_configure_rejects_unfeasible_default_interval(self):
+        self.controller.key_gap.set("1000")
+        for cooldown in self.controller.cooldowns[:-1]:
+            cooldown.set("4.5")
+        self.controller.cooldowns[-1].set("0")
+        with patch.object(self.controller, "_showerror") as showerror:
+            self.assertFalse(self.controller.auto_configure())
+        showerror.assert_called_once()
+
+    def test_auto_configure_rejects_invalid_cooldown_and_key_delay(self):
+        self.controller.key_gap.set("bad")
+        with patch.object(self.controller, "_showerror") as showerror:
+            self.assertFalse(self.controller.auto_configure())
+        showerror.assert_called_once()
+
+        self.controller.key_gap.set("80")
+        self.controller.cooldowns[0].set("nan")
+        with patch.object(self.controller, "_showerror") as showerror:
+            self.assertFalse(self.controller.auto_configure())
+        showerror.assert_called_once()
+
+    def test_start_validates_then_locks_and_stop_unlocks_controls(self):
+        self.controller.interval.set("invalid")
+        with patch.object(self.controller, "_showerror") as showerror:
+            self.controller.start()
+        showerror.assert_called_once()
+        self.assertFalse(self.controller.running)
+
+        self.controller.interval.set("1000")
+        with patch.object(self.controller, "_tick"):
+            self.controller.start()
+        self.assertTrue(self.controller.running)
+        self.controller.stop()
+        self.assertFalse(self.controller.running)
+
+    def test_start_rejects_disabled_skills_duplicate_keys_and_bad_cooldown(self):
+        self.controller.interval.set("1000")
+        with patch.object(self.controller, "_showerror") as showerror:
+            for slot in self.controller.enabled:
+                slot.set(False)
+            self.controller.start()
+            showerror.assert_called_once()
+
+        for slot in self.controller.enabled:
+            slot.set(True)
+        self.controller.skill_keys[1].set(self.controller.skill_keys[0].get())
+        with patch.object(self.controller, "_showerror") as showerror:
+            self.controller.start()
+            showerror.assert_called_once()
+
+        self.controller.skill_keys[1].set("2")
+        self.controller.cooldowns[0].set("nan")
+        with patch.object(self.controller, "_showerror") as showerror:
+            self.controller.start()
+            showerror.assert_called_once()
+        self.assertFalse(self.controller.running)
+
+    def test_start_rejects_interval_and_key_delay_bounds(self):
+        for interval in ("99", "10001"):
+            self.controller.interval.set(interval)
+            with patch.object(self.controller, "_showerror") as showerror:
+                self.controller.start()
+            showerror.assert_called_once()
+
+        self.controller.interval.set("1000")
+        for delay in ("19", "1001"):
+            self.controller.key_gap.set(delay)
+            with patch.object(self.controller, "_showerror") as showerror:
+                self.controller.start()
+            showerror.assert_called_once()
+
+    def test_close_saves_unsaved_profile_before_destroying(self):
+        self.controller.interval.set("500")
+        active_name = self.controller.active_profile_name
+        with patch.object(self.controller, "_askyesnocancel", return_value=True), patch.object(
+            self.root, "destroy", wraps=self.root.destroy
+        ) as destroy:
+            self.controller.close()
+        destroy.assert_called_once()
+        self.assertEqual(self.controller.profiles[active_name]["interval"], "500")
+
+    def test_hotkey_duplicate_is_rejected_before_queueing(self):
+        self.controller.stop_key.set(self.controller.toggle_key.get())
+        with patch.object(self.controller, "_showerror") as showerror:
+            self.assertFalse(self.controller.apply_hotkeys())
+        showerror.assert_called_once()
+        self.assertTrue(self.controller.hotkey_commands.empty())
+
+    def test_hotkey_poll_applies_and_rolls_back_specs(self):
+        original = self.controller.hotkey_specs.copy()
+        requested = {
+            app.HOTKEY_TOGGLE: ("Ctrl+Shift", "F11"),
+            app.HOTKEY_STOP: ("Ctrl+Shift", "F12"),
+        }
+        self.controller._showinfo = Mock()
+        self.controller._showerror = Mock()
+        self.controller.hotkey_events.put(("applied", requested, [app.HOTKEY_TOGGLE, app.HOTKEY_STOP]))
+        self.controller._poll_hotkeys()
+        self.assertEqual(self.controller.hotkey_specs, requested)
+        self.assertEqual(self.controller.registered_hotkeys, [app.HOTKEY_TOGGLE, app.HOTKEY_STOP])
+        self.controller._showinfo.assert_called_once()
+
+        self.controller.hotkey_events.put(("apply_failed", (app.HOTKEY_TOGGLE, 1409), requested, original, None, []))
+        self.controller._poll_hotkeys()
+        self.assertEqual(self.controller.hotkey_specs, original)
+        self.assertEqual(self.controller._current_hotkey_specs(), original)
+        self.controller._showerror.assert_called_once()
+
+    def test_applied_hotkeys_are_not_reported_as_saved_on_write_failure(self):
+        controller = self.controller
+        self.assertTrue(controller._save_settings())
+        previous_contents = controller.settings_path.read_bytes()
+        controller.language = "en"
+        specs = {
+            app.HOTKEY_TOGGLE: ("Ctrl+Shift", "F11"),
+            app.HOTKEY_STOP: ("Ctrl+Shift", "F12"),
+        }
+        controller.hotkey_events.put(("applied", specs, list(specs)))
+        with (
+            patch.object(app, "_write_json_atomically", side_effect=OSError("disk full")),
+            patch.object(controller, "_showinfo") as info,
+            patch.object(controller, "_showerror") as error,
+        ):
+            controller._poll_hotkeys()
+
+        self.assertEqual(controller.hotkey_specs, specs)
+        self.assertEqual(controller.registered_hotkeys, list(specs))
+        self.assertEqual(controller.settings_path.read_bytes(), previous_contents)
+        self.assertIn("disk full", controller.status.get())
+        info.assert_not_called()
+        error.assert_called_once()
+        title, message = error.call_args.args
+        self.assertEqual(controller._tr(title), "Could not save hotkeys")
+        self.assertEqual(
+            controller._tr(message),
+            "The new hotkeys are active but weren't saved for the next launch.",
+        )
+
+    def test_applied_hotkeys_report_success_after_saving(self):
+        controller = self.controller
+        controller.language = "en"
+        specs = {
+            app.HOTKEY_TOGGLE: ("Ctrl+Shift", "F11"),
+            app.HOTKEY_STOP: ("Ctrl+Shift", "F12"),
+        }
+        controller.hotkey_events.put(("applied", specs, list(specs)))
+        with patch.object(controller, "_showinfo") as info, patch.object(controller, "_showerror") as error:
+            controller._poll_hotkeys()
+
+        saved = json.loads(controller.settings_path.read_text(encoding="utf-8"))
+        self.assertEqual((saved["toggle_modifier"], saved["toggle_key"]), specs[app.HOTKEY_TOGGLE])
+        self.assertEqual((saved["stop_modifier"], saved["stop_key"]), specs[app.HOTKEY_STOP])
+        error.assert_not_called()
+        info.assert_called_once()
+        self.assertEqual(controller._tr(info.call_args.args[1]), "The new hotkeys are active and saved.")
+
+    def test_hotkey_poll_reports_initial_registration_result(self):
+        self.controller.hotkey_events.put(("registered", [app.HOTKEY_TOGGLE, app.HOTKEY_STOP]))
+        self.controller._poll_hotkeys()
+        self.assertEqual(self.controller.registered_hotkeys, [app.HOTKEY_TOGGLE, app.HOTKEY_STOP])
+        self.assertIn("đăng ký phím tắt", self.controller.status.get())
+
+        specs = self.controller.hotkey_specs.copy()
+        self.controller.hotkey_events.put(("registration_error", (app.HOTKEY_TOGGLE, 1409), specs))
+        self.controller._poll_hotkeys()
+        self.assertEqual(self.controller.registered_hotkeys, [])
+        self.assertIn("Không đăng ký được", self.controller.status.get())
+
+    def test_reset_save_failure_restores_profile_and_hotkeys(self):
+        original = copy.deepcopy(self.controller.profiles[self.controller.active_profile_name])
+        self.controller.interval.set("500")
+        previous_hotkeys = self.controller.hotkey_specs.copy()
+        self._respond_to_dialog("yes")
+        with patch.object(self.controller, "_save_settings", side_effect=[False, True]):
+            self.assertFalse(self.controller.reset_defaults())
+        self.assertEqual(self.controller.profiles[self.controller.active_profile_name], original)
+        self.assertEqual(self.controller.interval.get(), "500")
+        self.assertEqual(self.controller._current_hotkey_specs(), previous_hotkeys)
+
+    def test_close_keeps_settings_draft_when_real_dialog_stays_open(self):
+        controller = self.controller
+        self.assertTrue(controller._save_settings())
+        original = controller.settings_path.read_bytes()
+        controller.language = "en"
+        self._respond_to_dialog("stay")
+        with patch.object(app, "_write_json_atomically", side_effect=PermissionError("write blocked")):
+            controller.close()
+        self.assertTrue(self.root.winfo_exists())
+        self.assertFalse(controller.hotkey_stop_event.is_set())
+        self.assertEqual(controller.language, "en")
+        self.assertEqual(controller.settings_path.read_bytes(), original)
+        controller.close()
+        self.assertTrue(controller.hotkey_stop_event.is_set())
+        self.assertEqual(json.loads(controller.settings_path.read_bytes())["language"], "en")
+
+    def test_close_cancel_keeps_window_open(self):
+        self.controller.interval.set("500")
+        with patch.object(self.controller, "_askyesnocancel", return_value=None):
+            self.controller.close()
+        self.assertTrue(self.root.winfo_exists())
+
+    def test_close_does_not_destroy_window_if_release_is_unresolved(self):
+        with patch.object(self.controller, "stop", side_effect=lambda: setattr(self.controller, "pending_release_keys", {0: "1"})):
+            self.controller.close()
+        self.assertTrue(self.root.winfo_exists())
+
+    def test_settings_failure_rolls_back_profile_file_and_memory(self):
+        name = self.controller.active_profile_name
+        original = copy.deepcopy(self.controller.profiles[name])
+        self.controller.interval.set("500")
+
+        with patch.object(app.SkillController, "_save_settings", side_effect=[False, True]):
+            self.assertFalse(self.controller._persist_profile(name))
+
+        self.assertEqual(self.controller.profiles[name], original)
+        stored = json.loads(self.controller.profiles_path.read_text(encoding="utf-8"))
+        self.assertEqual(stored["profiles"][name], original)
+
+    def test_profile_crud_uses_themed_text_dialogs(self):
+        self.assertTrue(self.controller.create_default_profile())
+        self._respond_to_dialog("accept", "Arena")
+        self.assertTrue(self.controller.rename_active_profile())
+        self.assertEqual(self.controller.active_profile_name, "Arena")
+
+        self._respond_to_dialog("accept", "Arena copy")
+        self.assertTrue(self.controller.save_profile_as())
+        self.assertIn("Arena copy", self.controller.profiles)
+
+        self._respond_to_dialog("yes")
+        self.assertTrue(self.controller.delete_selected_profile())
+        self.assertNotIn("Arena copy", self.controller.profiles)
+
+    def test_dialog_result_contracts_and_locale_buttons(self):
+        self._respond_to_dialog("yes")
+        self.assertTrue(self.controller._askyesno("Confirm", "Message", parent=self.root))
+        self._respond_to_dialog("no")
+        self.assertFalse(self.controller._askyesno("Confirm", "Message", parent=self.root))
+        self._respond_to_dialog("cancel")
+        self.assertIsNone(self.controller._askyesnocancel("Confirm", "Message", parent=self.root))
+
+        self._respond_to_dialog("accept", "typed name")
+        self.assertEqual(
+            self.controller._askstring("Rename", "New name", initialvalue="old", parent=self.root),
+            "typed name",
+        )
+
+        self.controller.toggle_language()
+        self._respond_to_dialog("yes")
+        self.assertTrue(self.controller._askyesno("Confirm", "Message", parent=self.root))
+
+    def _when_dialog_ready(self, callback):
+        deadline = time.monotonic() + 3
+
+        def find_dialog():
+            dialog = next((w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)), None)
+            if (dialog is not None and dialog.grab_current() is dialog
+                    and dialog.focus_lastfor() is not dialog):
+                callback(dialog)
+            elif time.monotonic() < deadline:
+                self.root.after(20, find_dialog)
+            elif dialog is not None:
+                dialog.destroy()
+
+        self.root.after(20, find_dialog)
+
+    @staticmethod
+    def _invoke_key_binding(widget, key):
+        script = widget.bind(key)
+        for token in widget._subst_format:
+            script = script.replace(token, str(widget) if token == "%W" else "0")
+        return widget.tk.call("catch", script)
+
+    def test_rounded_button_has_visible_focus_and_disabled_buttons_are_skipped(self):
+        button = self.controller.toggle_button
+        normal_outline = button.itemcget(button.find_all()[0], "outline")
+        button.event_generate("<FocusIn>")
+        self.assertNotEqual(button.itemcget(button.find_all()[0], "outline"), normal_outline)
+        button.event_generate("<FocusOut>")
+        self.assertEqual(button.itemcget(button.find_all()[0], "outline"), normal_outline)
+
+        with patch.object(button, "command") as activate:
+            button.configure(state=tk.DISABLED)
+            self.assertEqual(int(button.cget("takefocus")), 0)
+            self.assertEqual(button._on_key_activate(None), "break")
+            activate.assert_not_called()
+        button.configure(state=tk.NORMAL)
+        self.assertEqual(int(button.cget("takefocus")), 1)
+
+    def test_failed_save_dialog_focus_follows_visual_order_and_return_activates_focused_action(self):
+        controller = self.controller
+        observed = {}
+
+        def operate_dialog(dialog):
+            buttons = [w for w in self._dialog_descendants(dialog) if isinstance(w, app.RoundedButton)]
+            observed["visual"] = [w.button_text for w in sorted(buttons, key=lambda w: w.winfo_rootx())]
+            focus = dialog.focus_lastfor()
+            observed["initial"] = getattr(focus, "button_text", None)
+            next_focus = focus.tk_focusNext()
+            observed["after_tab"] = getattr(next_focus, "button_text", None)
+            # Run the Tk binding locally so another foreground window cannot absorb it.
+            observed["return_binding"] = self._invoke_key_binding(next_focus, "<Return>")
+            if dialog.winfo_exists():
+                dialog.destroy()
+
+        controller.language = "en"
+        self._when_dialog_ready(operate_dialog)
+        result = controller._run_dialog(
+            "Could not save settings",
+            "Save failed.",
+            (("stay", "stay"), ("retry", "retry"), ("quit_without_saving", "quit_without_saving")),
+            default_result="stay",
+            parent=self.root,
+        )
+        self.assertEqual(observed["visual"], ["Stay", "Retry", "Quit without saving"])
+        self.assertEqual(observed["initial"], "Stay")
+        self.assertEqual(observed["after_tab"], "Retry")
+        self.assertEqual(observed["return_binding"], 3)  # Tcl break: no other binding runs.
+        self.assertEqual(result, "retry")
+
+    def test_failed_save_dismissal_keeps_window_open(self):
+        controller = self.controller
+        for dismissal in ("escape", "window_close"):
+            with self.subTest(dismissal=dismissal):
+                controller.language = "en"
+                observed = {}
+
+                def operate_dialog(dialog, observed=observed, dismissal=dismissal):
+                    focus = dialog.focus_lastfor()
+                    observed["initial"] = getattr(focus, "button_text", None)
+                    if dismissal == "escape":
+                        observed["escape_binding"] = self._invoke_key_binding(dialog, "<Escape>")
+                    elif dismissal == "window_close":
+                        dialog.tk.call(dialog.protocol("WM_DELETE_WINDOW"))
+                    if dialog.winfo_exists():
+                        dialog.destroy()
+
+                self._when_dialog_ready(operate_dialog)
+                with patch.object(app, "_write_json_atomically", side_effect=PermissionError("write blocked")):
+                    controller.close()
+                self.assertTrue(self.root.winfo_exists())
+                self.assertFalse(controller.hotkey_stop_event.is_set())
+                self.assertEqual(observed["initial"], "Stay")
+                if dismissal == "escape":
+                    self.assertEqual(observed["escape_binding"], 3)
+
+    def test_close_stale_settings_explains_reopen_and_omits_retry(self):
+        controller = self.controller
+        self.assertTrue(controller._save_settings())
+        changed = b'{"language":"vi","interval":"400"}'
+        controller.settings_path.write_bytes(changed)
+        controller.language = "en"
+        with patch.object(controller, "_run_dialog", return_value="stay") as modal:
+            controller.close()
+        modal.assert_called_once()
+        _title, message, actions = modal.call_args.args
+        self.assertIn("Reopen the app", controller._tr(message))
+        self.assertEqual(actions, (("stay", "stay"), ("quit_without_saving", "quit_without_saving")))
+        self.assertEqual(controller.settings_path.read_bytes(), changed)
+        self.assertFalse(controller.hotkey_stop_event.is_set())
+
+    def test_close_busy_settings_explains_lock_and_offers_retry(self):
+        controller = self.controller
+        controller.language = "en"
+        with (
+            patch.object(app.msvcrt, "locking", side_effect=PermissionError("busy")),
+            patch.object(controller, "_run_dialog", return_value="stay") as modal,
+        ):
+            controller.close()
+        modal.assert_called_once()
+        _title, message, actions = modal.call_args.args
+        self.assertIn("Another window is saving settings", controller._tr(message))
+        self.assertIn(("retry", "retry"), actions)
+        self.assertFalse(controller.hotkey_stop_event.is_set())
+
+    def test_reset_defaults_restores_profile_and_hotkeys(self):
+        self.controller.interval.set("500")
+        self._respond_to_dialog("yes")
+        with patch.object(self.controller, "apply_hotkeys", return_value=True):
+            self.assertTrue(self.controller.reset_defaults())
+
+        self.assertEqual(len(self.controller.enabled), app.DEFAULT_SKILL_COUNT)
+        self.assertEqual(self.controller.interval.get(), "1000")
+        self.assertEqual(self.controller.key_gap.get(), "80")
+        self.assertEqual(self.controller._current_hotkey_specs()[app.HOTKEY_TOGGLE], ("Ctrl+Alt", "F6"))
+
+
+class SchedulerTests(unittest.TestCase):
+    def _controller(self):
+        controller = object.__new__(app.SkillController)
+        controller.stopping = False
+        controller.closing = False
+        controller.runtime_state = "stopped"
+        controller.runtime_state_label = Mock()
+        controller.language = "en"
+        controller.running = True
+        controller._status_source = ("", {})
+        controller.pending_release_keys = {}
+        controller.held_skill_keys = {0: "1"}
+        controller.pending_skill_slots = []
+        controller.dispatch_batch_slots = set()
+        controller.dispatch_batch_total = 0
+        controller.dispatch_batch_sent = 0
+        controller.enabled = [Mock(get=Mock(return_value=True))]
+        controller.skill_next_press_at = [float("inf")]
+        controller.cooldown_values = [0.0]
+        controller.interval_ms = 10000
+        controller.key_gap_ms = 80
+        controller.dispatch_after_id = None
+        controller.after_id = None
+        controller.release_after_id = None
+        controller.root = Mock()
+        controller._set_status = Mock()
+        controller._release_held_skills = app.SkillController._release_held_skills.__get__(controller)
+        controller._retry_pending_releases = app.SkillController._retry_pending_releases.__get__(controller)
+        return controller
+
+    def test_runtime_state_is_independent_of_feedback_and_tracks_focus(self):
+        controller = self._controller()
+        controller.language = "en"
+        controller.runtime_state = "stopped"
+        controller.runtime_state_label = Mock()
+        controller._render_runtime_state()
+        self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Stopped")
+
+        with patch.object(app, "foreground_process_name", return_value="diablo iii.exe") as foreground, patch.object(app, "release_key"):
+            controller._tick()
+            self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Running")
+            controller._set_status("Settings saved")
+            self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Running")
+            foreground.return_value = "notepad.exe"
+            controller._tick()
+            self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Waiting for Diablo III")
+
+        controller.language = "vi"
+        controller._render_runtime_state()
+        self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Chờ Diablo III")
+
+    def test_runtime_state_shows_release_until_stop_cleanup_succeeds(self):
+        controller = self._controller_for_stop_dialog()
+        controller.language = "en"
+        controller.runtime_state = "running"
+        controller.runtime_state_label = Mock()
+        controller._showerror = Mock()
+        with patch.object(app, "release_key", side_effect=[OSError("blocked"), None]):
+            controller.stop()
+            self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Releasing keys")
+            controller.root.after.call_args.args[1]()
+            self.assertEqual(controller.runtime_state_label.configure.call_args.kwargs["text"], "Stopped")
+
+    def test_held_input_bounds_focus_poll_interval(self):
+        controller = self._controller()
+        with patch.object(app, "foreground_process_name", return_value="diablo iii.exe"):
+            controller._tick()
+
+        self.assertEqual(controller.root.after.call_args.args[0], 100)
+
+    def test_held_input_releases_when_focus_is_lost(self):
+        controller = self._controller()
+        controller.skill_next_press_at = [float("inf")]
+        with patch.object(app, "foreground_process_name", return_value="notepad.exe"), patch.object(app, "release_key") as release:
+            controller._tick()
+
+        release.assert_called_once_with("1")
+        self.assertEqual(controller.held_skill_keys, {})
+        self.assertEqual(controller.root.after.call_args.args[0], 250)
+
+    def test_tap_dispatch_releases_key_and_updates_cooldown(self):
+        controller = self._controller()
+        controller.dispatch_after_id = None
+        controller.pending_skill_slots = [0]
+        controller.dispatch_batch_slots = {0}
+        controller.dispatch_batch_total = 1
+        controller.dispatch_batch_sent = 0
+        controller.held_skill_keys = {}
+        controller.skill_keys = [Mock(get=Mock(return_value="A"))]
+        controller.skill_modes = [Mock(get=Mock(return_value="Press"))]
+        controller.interval_ms = 1000
+
+        with patch.object(app, "foreground_process_name", return_value="diablo iii.exe"), patch.object(app, "press_key") as press, patch.object(app, "release_key") as release, patch.object(app.time, "sleep"):
+            app.SkillController._dispatch_next_skill(controller)
+
+        press.assert_called_once_with("A")
+        release.assert_called_once_with("A")
+        self.assertEqual(controller.held_skill_keys, {})
+        self.assertGreater(controller.skill_next_press_at[0], 0)
+
+    def test_hold_dispatch_keeps_key_registered_as_held(self):
+        controller = self._controller()
+        controller.dispatch_after_id = None
+        controller.pending_skill_slots = [0]
+        controller.dispatch_batch_slots = {0}
+        controller.dispatch_batch_total = 1
+        controller.dispatch_batch_sent = 0
+        controller.held_skill_keys = {}
+        controller.skill_keys = [Mock(get=Mock(return_value="1"))]
+        controller.skill_modes = [Mock(get=Mock(return_value="Hold"))]
+
+        with patch.object(app, "foreground_process_name", return_value="diablo iii.exe"), patch.object(app, "press_key") as press, patch.object(app, "release_key") as release:
+            app.SkillController._dispatch_next_skill(controller)
+
+        press.assert_called_once_with("1")
+        release.assert_not_called()
+        self.assertEqual(controller.held_skill_keys, {0: "1"})
+        self.assertEqual(controller.skill_next_press_at[0], float("inf"))
+
+    def _controller_for_stop_dialog(self):
+        controller = self._controller()
+        controller.interval = Mock(get=Mock(return_value="1000"))
+        controller.key_gap = Mock(get=Mock(return_value="80"))
+        controller.skill_keys = [Mock(get=Mock(return_value="1"))]
+        controller.cooldowns = [Mock(get=Mock(return_value="0"))]
+        controller.hotkey_specs = {app.HOTKEY_TOGGLE: ("Ctrl+Alt", "F6")}
+        controller.toggle_button = Mock()
+        controller._set_run_configuration_locked = Mock()
+        controller._settings_save_failure = None
+        controller._save_settings = Mock()
+        controller._tick = Mock()
+        controller._profile_has_unsaved_changes = Mock(return_value=False)
+        controller.hotkey_stop_event = Mock()
+        controller.hotkey_thread = Mock()
+        return controller
+
+    def test_close_save_failure_defaults_to_staying_open_and_blocks_reentry(self):
+        controller = self._controller_for_stop_dialog()
+        controller.stop = Mock()
+        controller._save_settings.return_value = False
+
+        def dismiss_dialog(*args, **kwargs):
+            controller.close()
+            controller.toggle()
+            return kwargs["default_result"]
+
+        controller.running = False
+        controller.held_skill_keys.clear()
+        controller._run_dialog = Mock(side_effect=dismiss_dialog)
+        controller.close()
+
+        controller._run_dialog.assert_called_once()
+        self.assertEqual(controller._run_dialog.call_args.kwargs["default_result"], "stay")
+        controller._save_settings.assert_called_once()
+        controller.stop.assert_called_once()
+        controller.root.destroy.assert_not_called()
+        controller.hotkey_stop_event.set.assert_not_called()
+        controller._tick.assert_not_called()
+
+        controller.start()
+        self.assertTrue(controller.running)
+
+    def test_close_can_retry_setting_save_before_exiting(self):
+        controller = self._controller_for_stop_dialog()
+        controller.stop = Mock()
+        controller._save_settings.side_effect = [False, True]
+        controller._run_dialog = Mock(return_value="retry")
+
+        controller.close()
+
+        self.assertEqual(controller._save_settings.call_count, 2)
+        controller._run_dialog.assert_called_once()
+        controller.root.destroy.assert_called_once()
+        controller.hotkey_stop_event.set.assert_called_once()
+
+    def test_close_can_explicitly_quit_without_saving_after_failure(self):
+        controller = self._controller_for_stop_dialog()
+        controller.stop = Mock()
+        controller._save_settings.return_value = False
+        controller._run_dialog = Mock(return_value="quit_without_saving")
+
+        controller.close()
+
+        self.assertIn(("quit_without_saving", "quit_without_saving"), controller._run_dialog.call_args.args[2])
+        controller._save_settings.assert_called_once()
+        controller.root.destroy.assert_called_once()
+
+    def test_stop_warning_blocks_nested_restart_even_after_release_succeeds(self):
+        controller = self._controller_for_stop_dialog()
+
+        def run_modal_events(*args, **kwargs):
+            controller.root.after.call_args.args[1]()
+            controller.toggle()
+
+        controller._showerror = Mock(side_effect=run_modal_events)
+        with patch.object(app, "release_key", side_effect=[OSError("blocked"), None]), patch.object(app, "press_key") as press:
+            controller.stop()
+
+        self.assertFalse(controller.running)
+        self.assertEqual(controller.pending_release_keys, {})
+        controller._tick.assert_not_called()
+        controller._set_run_configuration_locked.assert_called_once_with(False)
+        press.assert_not_called()
+
+        controller.start()
+        self.assertTrue(controller.running)
+        controller._tick.assert_called_once()
+        self.assertEqual(controller._set_run_configuration_locked.call_args.args, (True,))
+
+    def test_stop_warning_blocks_nested_stop_and_close(self):
+        controller = self._controller_for_stop_dialog()
+
+        def run_modal_events(*args, **kwargs):
+            controller.root.after.call_args.args[1]()
+            controller.stop()
+            controller.close()
+
+        controller._showerror = Mock(side_effect=run_modal_events)
+        with patch.object(app, "release_key", side_effect=[OSError("blocked"), None]):
+            controller.stop()
+
+        controller._set_run_configuration_locked.assert_called_once_with(False)
+        controller.root.destroy.assert_not_called()
+        controller._showerror.assert_called_once()
+        controller.close()
+        controller.root.destroy.assert_called_once()
+
+    def test_stop_retries_key_release_without_dispatching(self):
+        controller = self._controller()
+        controller.after_id = "tick"
+        controller.dispatch_after_id = "dispatch"
+        controller.release_after_id = None
+        controller._set_run_configuration_locked = Mock()
+        controller.hotkey_specs = {app.HOTKEY_TOGGLE: ("Ctrl+Alt", "F6")}
+        controller.toggle_button = Mock()
+        controller._showerror = Mock()
+
+        with patch.object(app, "release_key", side_effect=[OSError("blocked"), OSError("blocked"), None]) as release, patch.object(app, "press_key") as press:
+            controller.stop()
+            self.assertFalse(controller.running)
+            self.assertEqual(controller.pending_release_keys, {0: "1"})
+            controller._set_status.assert_called_once_with("Đang thử nhả phím/nút chưa xác nhận")
+            self.assertEqual(controller.root.after.call_args.args[0], 250)
+            controller.root.after.call_args.args[1]()
+            self.assertEqual(controller.pending_release_keys, {0: "1"})
+            controller.skill_next_press_at.clear()  # The old slot was removed while stopped.
+            controller.root.after.call_args.args[1]()
+
+        self.assertEqual(release.call_count, 3)
+        self.assertEqual(controller.pending_release_keys, {})
+        self.assertEqual(controller.root.after.call_count, 2)
+        controller._set_status.assert_called_with("Đã dừng · Chờ bạn bắt đầu")
+        self.assertEqual(controller._set_status.call_count, 2)
+        controller._showerror.assert_called_once()
+        press.assert_not_called()
+
+    def test_batch_completion_rearms_tick_for_earliest_short_cooldown(self):
+        controller = self._controller()
+        controller.held_skill_keys = {}
+        controller.after_id = None
+        controller.enabled *= 2
+        controller.skill_keys = [Mock(get=Mock(return_value="A")), Mock(get=Mock(return_value="B"))]
+        controller.skill_modes = [Mock(get=Mock(return_value="Press"))] * 2
+        controller.skill_next_press_at = [0.0, 0.0]
+        controller.cooldown_values = [0.125, 0.0]
+        controller.key_gap_ms = 125
+
+        with patch.object(app, "foreground_process_name", return_value="diablo iii.exe"), patch.object(app, "press_key") as press, patch.object(app, "release_key"), patch.object(app.time, "sleep"), patch.object(app.time, "monotonic", return_value=10.0) as clock:
+            controller._tick()
+            gap_callback = controller.root.after.call_args_list[0].args[1]
+            clock.return_value = 10.125
+            gap_callback()
+            self.assertEqual(controller.skill_next_press_at, [10.125, 20.125])
+            self.assertEqual(controller.root.after.call_args.args[0], 1)
+            clock.return_value = 10.126
+            controller.root.after.call_args.args[1]()
+
+        self.assertEqual([item.args[0] for item in press.call_args_list], ["A", "B", "A"])
+
+    def test_failed_key_release_remains_tracked(self):
+        controller = self._controller()
+        controller.held_skill_keys = {0: "1"}
+        with patch.object(app, "release_key", side_effect=OSError("blocked")):
+            self.assertFalse(controller._release_held_skills(show_errors=False))
+
+        self.assertEqual(controller.pending_release_keys, {0: "1"})
+        self.assertTrue(controller.held_skill_keys == {})
+
+
+class HotkeyWorkerTests(unittest.TestCase):
+    def test_initial_and_apply_registration_failure_keeps_previous_specs(self):
+        controller = object.__new__(app.SkillController)
+        controller.hotkey_events = queue.Queue()
+        controller.hotkey_commands = queue.Queue()
+        controller.hotkey_stop_event = threading.Event()
+        initial = {
+            app.HOTKEY_TOGGLE: ("Ctrl+Alt", "F6"),
+            app.HOTKEY_STOP: ("Ctrl+Alt", "F7"),
+        }
+        requested = {
+            app.HOTKEY_TOGGLE: ("Ctrl+Shift", "F11"),
+            app.HOTKEY_STOP: ("Ctrl+Shift", "F12"),
+        }
+        failure = (app.HOTKEY_TOGGLE, 1409)
+        controller.hotkey_commands.put(("apply", requested))
+
+        with patch.object(
+            app.SkillController,
+            "_register_hotkey_specs",
+            side_effect=[([], failure), ([], failure), ([], failure)],
+        ):
+            worker = threading.Thread(target=controller._hotkey_worker, args=(initial,))
+            worker.start()
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline and controller.hotkey_events.qsize() < 2:
+                time.sleep(0.01)
+            controller.hotkey_stop_event.set()
+            worker.join(timeout=1)
+
+        events = [controller.hotkey_events.get_nowait(), controller.hotkey_events.get_nowait()]
+        self.assertEqual(events[0][0], "registration_error")
+        self.assertEqual(events[1][0], "apply_failed")
+        self.assertEqual(events[1][3], initial)
+        self.assertEqual(events[1][5], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
