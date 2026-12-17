@@ -86,4 +86,9 @@ jobs:
           if ($actual.ProductName -ne "Auto Skill") {
             throw "Expected EXE product name Auto Skill, found $($actual.ProductName)."
           }
-          $exe | Get-FileHash -Algorithm SHA256
+          $hash = $exe | Get-FileHash -Algorithm SHA256
+          python -c "import sys; from pathlib import Path; from portable_update import Offer, verify_package; path = Path(sys.argv[1]); verify_package(path, Offer(sys.argv[2], path.stat().st_size, sys.argv[3]))" $exe.FullName $version $hash.Hash.ToLowerInvariant()
+          if ($LASTEXITCODE -ne 0) {
+            throw "The updater rejected the built EXE."
+          }
+          $hash
