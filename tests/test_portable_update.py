@@ -1,3 +1,4 @@
+import ctypes
 import hashlib
 import io
 import tempfile
@@ -99,6 +100,30 @@ class UpdateInstallTests(unittest.TestCase):
     def apply(self):
         with patch.multiple(update.sys, executable=str(self.worker), frozen=True, create=True):
             update.apply_install(self.args, "1.1.5")
+
+    def test_version_resource_string_must_fit_at_its_reported_offset(self):
+        wchar_size = ctypes.sizeof(ctypes.c_wchar)
+
+        for offset in (-wchar_size, 64 - wchar_size):
+
+            def query(buffer, _key, value, chars):
+                value._obj.value = ctypes.addressof(buffer) + offset
+                chars._obj.value = 3
+                return True
+
+            version_api = Mock()
+            version_api.GetFileVersionInfoSizeW.return_value = 64
+            version_api.GetFileVersionInfoW.return_value = True
+            version_api.VerQueryValueW.side_effect = query
+            with (
+                self.subTest(offset=offset),
+                patch.object(update.sys, "platform", "win32"),
+                patch.object(ctypes, "WinDLL", return_value=version_api, create=True),
+                patch.object(ctypes, "wstring_at", return_value="Not a real read") as read_string,
+            ):
+                with self.assertRaises(ValueError):
+                    update.read_windows_product(self.package)
+                read_string.assert_not_called()
 
     def test_download_rejects_wrong_product_and_removes_temporary_file(self):
         download_dir = self.enter_directory()

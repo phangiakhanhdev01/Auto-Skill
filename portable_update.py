@@ -272,19 +272,21 @@ def read_windows_product(path):
     buffer = ctypes.create_string_buffer(size)
     if not load_info(filename, 0, size, buffer):
         raise ValueError("Could not read Windows version resource")
+    start = ctypes.addressof(buffer)
+    end = start + size
+    wchar_size = ctypes.sizeof(ctypes.c_wchar)
 
     def read_string(key):
         value = ctypes.c_void_p()
         chars = wintypes.UINT()
         # build.ps1 embeds en-US Unicode version strings in this table.
         name = f"\\StringFileInfo\\040904B0\\{key}"
-        if (
-            not query_info(buffer, name, ctypes.byref(value), ctypes.byref(chars))
-            or not value.value
-            or not 1 < chars.value <= size // ctypes.sizeof(ctypes.c_wchar)
-        ):
+        if not query_info(buffer, name, ctypes.byref(value), ctypes.byref(chars)):
             raise ValueError(f"Missing Windows {key}")
-        return ctypes.wstring_at(value.value, chars.value - 1)
+        address = value.value or 0
+        if chars.value <= 1 or not start <= address <= end - chars.value * wchar_size:
+            raise ValueError(f"Invalid Windows {key} range")
+        return ctypes.wstring_at(address, chars.value - 1)
 
     return read_string("ProductName"), read_string("ProductVersion")
 
